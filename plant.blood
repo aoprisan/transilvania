@@ -1,0 +1,42 @@
+namespace transilvania
+
+/// A node as a file describes it, whatever the format. A leaf keeps its value in `split`.
+@derive(Copy)
+priv struct Raw { split: f64, leaf: bool, feature: u32, left: u64, right: u64, missing_left: bool, zero_missing: bool }
+
+/// Copies one tree, root first. Visits each node at most once, so a loop in the file cannot
+/// become a loop in a walk. Nodes that nobody can reach are left out.
+priv fn plant(mut nodes: Vec<Node>, raw: [Raw], tree: u64, width: u64) -> u32 fails { Refused } {
+    let n = raw.len()
+    if n == 0 || nodes.len() + n >= LEAF.to_u64() { fail .Broken(tree) }
+    let empty = Node { split: 0.0, feature: LEAF, left: 0, right: 0, missing_left: false, zero_missing: false }
+    let root = nodes.len().to_u32()
+    let seen: Vec<bool> = Vec.filled(n, false)
+    // (index in the file, index in `nodes`)
+    let todo: Vec<(u64, u64)> = [(0, nodes.len())]
+    seen[0] = true
+    nodes.push(empty)
+    loop {
+        let (from, to) = todo.pop() ?? { break }
+        let r = raw[from]
+        if r.leaf {
+            if !std.f64.is_finite(r.split) { fail .Broken(tree) }
+            nodes[to].split = r.split
+            continue
+        }
+        if r.left >= n || r.right >= n || r.left == r.right || seen[r.left] || seen[r.right] { fail .Broken(tree) }
+        if r.feature.to_u64() >= width || r.feature == LEAF { fail .Broken(tree) }
+        seen[r.left] = true
+        seen[r.right] = true
+        let at = nodes.len()
+        nodes.push(empty)
+        nodes.push(empty)
+        nodes[to] = Node {
+            split: r.split, feature: r.feature, left: at.to_u32(), right: (at + 1).to_u32()
+            missing_left: r.missing_left, zero_missing: r.zero_missing
+        }
+        todo.push((r.left, at))
+        todo.push((r.right, at + 1))
+    }
+    root
+}

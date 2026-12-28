@@ -1,0 +1,167 @@
+namespace transilvania
+
+@derive(std.Json) struct WideCases { rows: Vec<Vec<Option<f64>>>, want: Vec<f64> }
+
+/// The largest difference to what LightGBM itself said, as a share of the value.
+priv fn worst_lgb(name: str) -> f64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Refused, Width } {
+    let forest = load_lightgbm(std.sys.Fs.read("fixtures/$name.txt")?)?
+    let cases = std.json.decode<WideCases>(std.sys.Fs.read_text("fixtures/$name.cases.json")?)?
+    if cases.rows.len() < 200 { return std.f64.INFINITY }
+    let worst: f64 = 0.0
+    for i in 0..cases.rows.len() {
+        let want = cases.want[i]
+        let row: Vec<f64> = []
+        for c in cases.rows[i] { row.push(c ?? std.f64.NAN) }
+        let off = std.f64.abs(forest.predict_f64(row)? - want) / std.f64.abs(want)
+        // Written this way round, NaN counts as wrong.
+        if !(off <= worst) { worst = off }
+    }
+    worst
+}
+
+test "LightGBM without a rule for missing values agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_none")? == 0.0 }
+}
+
+test "LightGBM with NaN as missing agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_nan")? == 0.0 }
+}
+
+test "LightGBM with zero as missing agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_zero")? == 0.0 }
+}
+
+test "a LightGBM split on nothing but missing values agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_gone")? == 0.0 }
+}
+
+test "a LightGBM random forest is a mean and agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_forest")? == 0.0 }
+}
+
+test "LightGBM dropout is already in the leaves and agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_dart")? == 0.0 }
+}
+
+test "LightGBM with reg_sqrt agrees exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_sqrt")? == 0.0 }
+}
+
+test "LightGBM probabilities with their own slope agree to rounding" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_binary")? <= 1.0e-15 }
+}
+
+test "LightGBM counts agree to rounding" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_poisson")? <= 1.0e-15 }
+}
+
+test "LightGBM trees that are not supported are refused by name" {
+    provide { std.sys.SystemFs } {
+        assert (try load_lightgbm(std.sys.Fs.read("fixtures/lgb_linear.txt")?)) is .Err(.Linear(0))
+        assert (try load_lightgbm(std.sys.Fs.read("fixtures/lgb_category.txt")?)) is .Err(.Categorical(_))
+    }
+}
+
+/// One split on column 1 of 2: up to 5 gives 10, otherwise 20. A missing value goes right.
+priv fn small_lgb() -> str {
+    """
+    tree
+    version=v4
+    num_class=1
+    num_tree_per_iteration=1
+    label_index=0
+    max_feature_idx=1
+    objective=regression
+    feature_names=a b
+    feature_infos=[0:9] [0:9]
+    tree_sizes=200
+
+    Tree=0
+    num_leaves=2
+    num_cat=0
+    split_feature=1
+    split_gain=1
+    threshold=5
+    decision_type=8
+    left_child=-1
+    right_child=-2
+    leaf_value=10 20
+    is_linear=0
+    shrinkage=1
+
+
+    end of trees
+    """
+}
+
+priv fn lgb(old: str, new: str) -> Vec<u8> { std.bytes.of_str(std.text.replace(small_lgb(), old, new)) }
+
+test "a LightGBM model small enough to check by hand" {
+    let f = load_lightgbm(lgb("", ""))?
+    assert f.width() == 2 && f.trees() == 1 && f.names()[1] == "b"
+    assert f.predict([0.0, 5.0])? == 10.0
+    assert f.predict_f64([0.0, 5.0])? == 10.0
+    assert f.predict_f64([0.0, 5.000000000000001])? == 20.0
+    assert f.predict([0.0, std.f32.NAN])? == 20.0
+    assert (try f.predict([1.0])) == .Err(Width { want: 2, got: 1 })
+    // Windows line ends.
+    assert load_lightgbm(lgb("\n", "\r\n"))?.predict([0.0, 5.0])? == 10.0
+}
+
+test "an infinite threshold sends every number left, infinity included" {
+    let f = load_lightgbm(lgb("threshold=5", "threshold=inf"))?
+    assert f.predict_f64([0.0, std.f64.INFINITY])? == 10.0
+    assert f.predict_f64([0.0, std.f64.NAN])? == 20.0
+    let g = load_lightgbm(lgb("threshold=5", "threshold=-inf"))?
+    assert g.predict_f64([0.0, std.f64.NEG_INFINITY])? == 10.0
+    assert g.predict_f64([0.0, std.f64.MIN])? == 20.0
+}
+
+test "what a LightGBM file has and this package lacks is refused by name" {
+    assert (try load_lightgbm(lgb("version=v4", "version=v3"))) is .Err(.Version("v3"))
+    assert (try load_lightgbm(lgb("objective=regression", "objective=lambdarank"))) is .Err(.Objective(_))
+    assert (try load_lightgbm(lgb("objective=regression\n", ""))) is .Err(.Objective(""))
+    assert (try load_lightgbm(lgb("objective=regression", "objective=binary sigmoid:0"))) is .Err(.Objective(_))
+    assert (try load_lightgbm(lgb("num_class=1", "num_class=3"))) is .Err(.Outputs)
+    assert (try load_lightgbm(lgb("num_tree_per_iteration=1", "num_tree_per_iteration=3"))) is .Err(.Outputs)
+    assert (try load_lightgbm(lgb("label_index=0", "bias=7"))) is .Err(.Unknown("bias"))
+    assert (try load_lightgbm(lgb("shrinkage=1", "slope=7"))) is .Err(.Unknown("slope"))
+    assert (try load_lightgbm(lgb("decision_type=8", "decision_type=9"))) is .Err(.Categorical(0))
+}
+
+test "a damaged LightGBM file is refused" {
+    // Cut off, a loop, a child outside the tree, one child twice, a missing column, a wrong count.
+    assert (try load_lightgbm(lgb("end of trees", ""))) is .Err(.Text { .. })
+    assert (try load_lightgbm(lgb("tree_sizes=200", "tree_sizes=200 200"))) is .Err(.Number("tree_sizes"))
+    assert (try load_lightgbm(lgb("left_child=-1", "left_child=0"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("left_child=-1", "left_child=-9"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("left_child=-1", "left_child=-9223372036854775808"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("left_child=-1", "left_child=-2"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("split_feature=1", "split_feature=2"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("decision_type=8", "decision_type=12"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("threshold=5", "threshold=nan"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("leaf_value=10 20", "leaf_value=10 inf"))) is .Err(.Broken(0))
+    assert (try load_lightgbm(lgb("leaf_value=10 20", "leaf_value=10"))) is .Err(.Number("leaf_value"))
+    assert (try load_lightgbm(lgb("leaf_value=10 20", "leaf_value=10 x"))) is .Err(.Number("leaf_value"))
+    assert (try load_lightgbm(lgb("num_leaves=2", "num_leaves=18446744073709551615"))) is .Err(.Number("num_leaves"))
+    assert (try load_lightgbm(lgb("max_feature_idx=1", "max_feature_idx=2"))) is .Err(.Number("max_feature_idx"))
+    assert (try load_lightgbm(lgb("num_cat=0", "num_cat=0\nnum_cat=0"))) is .Err(.Text { .. })
+}
+
+test "damaged LightGBM files never trap, and what loads can be used" {
+    let whole = std.bytes.of_str(small_lgb())
+    verify.property(seed: 12, trials: 3000) { mut t =>
+        let raw = whole.clone()
+        for _ in 0..t.uint_span(1, 4) {
+            let at = t.uint_span(0, raw.len() - 1)
+            raw[at] = if t.bool() { (48 + t.uint_span(0, 9)).to_u8() } else { t.draw<u8>() }
+        }
+        match (try load_lightgbm(raw)) {
+            .Err(_) => true
+            .Ok(f) => {
+                let row: Vec<f64> = Vec.filled(f.width(), std.f64.NAN)
+                (try f.predict_f64(row)).is_ok()
+            }
+        }
+    }
+}

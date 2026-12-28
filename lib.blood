@@ -1,27 +1,38 @@
 /// Runs forests of decision trees that were trained elsewhere. Pure: no files, no clock, no
 /// threads.
 ///
-/// [[load_xgboost]] turns a model file into a [[Forest]], and [[Forest.predict]] walks through it.
+/// [[load_xgboost]] and [[load_lightgbm]] turn a model file into a [[Forest]], and
+/// [[Forest.predict]] walks through it.
 namespace transilvania
 
 /// Marks a leaf in [[Node.feature]].
 const LEAF: u32 = 0xffffffff
 
+/// LightGBM counts everything up to here as zero, the limit included: `1e-35f` as an `f64`.
+const NEAR_ZERO: f64 = 1.0e-35f32.to_f64()
+
 /// One node. A leaf keeps its value in `split`.
+///
+/// `x` goes right if `x >= split`, so a split that is not a number sends every number left.
+/// `f64` holds both formats: an `f32` fits into it unchanged.
 @derive(Copy, Eq)
-priv struct Node { split: f32, feature: u32, left: u32, right: u32, missing_left: bool }
+priv struct Node { split: f64, feature: u32, left: u32, right: u32, missing_left: bool, zero_missing: bool }
 
 /// What happens to the sum of the leaves.
 @derive(Copy, Eq, Show)
-priv enum Link { Identity, Logistic, Exp }
+priv enum Link { Identity, Logistic { steep: f64 }, Exp, Square }
 
 /// A model that is ready to use. Every walk ends: children always come after their parent.
 pub struct Forest {
     priv nodes: Vec<Node>,
     priv roots: Vec<u32>,
     /// The sum before the first tree.
-    priv base: f32,
+    priv base: f64,
+    /// The sum is divided by this: the number of trees in a random forest, otherwise 1.
+    priv over: f64,
     priv link: Link,
+    /// XGBoost rounds the row to `f32` and adds in `f32`. LightGBM does both in `f64`.
+    priv single: bool,
     priv width: u64,
     priv names: Vec<str>,
 }
@@ -29,6 +40,21 @@ pub struct Forest {
 /// A row with the wrong number of values.
 @derive(Copy, Eq, Show)
 pub struct Width { pub want: u64, pub got: u64 }
+
+/// A value in a row.
+priv trait Cell {
+    fn wide(x: Self) -> f64
+    /// Rounded to `f32`, as XGBoost reads it.
+    fn rounded(x: Self) -> f64
+}
+impl Cell for f32 {
+    fn wide(x: f32) -> f64 { x.to_f64() }
+    fn rounded(x: f32) -> f64 { x.to_f64() }
+}
+impl Cell for f64 {
+    fn wide(x: f64) -> f64 { x }
+    fn rounded(x: f64) -> f64 { x.to_f32().to_f64() }
+}
 
 /// How many values a row must have.
 pub fn Forest.width(f: Forest) -> u64 { f.width }
@@ -39,32 +65,62 @@ pub fn Forest.trees(f: Forest) -> u64 { f.roots.len() }
 pub fn Forest.names(f: Forest) -> [str] { f.names.view_of() }
 
 /// Goes from one root to a leaf.
-priv fn walk(nodes: [Node], root: u32, row: [f32]) -> f32 {
+priv fn walk<T: Cell>(nodes: [Node], root: u32, row: [T], single: bool) -> f64 {
     let at = root.to_u64()
     loop {
         let n = nodes[at]
         if n.feature == LEAF { break n.split }
-        let x = row[n.feature.to_u64()]
-        let left = if std.f32.is_nan(x) { n.missing_left } else { x < n.split }
+        let x = if single { T.rounded(row[n.feature.to_u64()]) } else { T.wide(row[n.feature.to_u64()]) }
+        let missing = std.f64.is_nan(x) || n.zero_missing && x >= -NEAR_ZERO && x <= NEAR_ZERO
+        let left = if missing { n.missing_left } else { !(x >= n.split) }
         at = (if left { n.left } else { n.right }).to_u64()
     }
 }
 
-/// The sum of the leaves, before it becomes a probability or a count.
-pub fn Forest.margin(f: Forest, row: [f32]) -> f32 fails { Width } {
+priv fn sum_of<T: Cell>(f: Forest, row: [T]) -> f64 fails { Width } {
     if row.len() != f.width { fail Width { want: f.width, got: row.len() } }
+    if f.single {
+        let sum = f.base.to_f32()
+        for root in f.roots { sum += walk(f.nodes.view_of(), root, row, true).to_f32() }
+        return sum.to_f64()
+    }
     let sum = f.base
-    for root in f.roots { sum += walk(f.nodes.view_of(), root, row) }
+    for root in f.roots { sum += walk(f.nodes.view_of(), root, row, false) }
     sum
 }
 
-/// The forecast for one row. `std.f32.NAN` stands for a missing value.
-pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } {
-    let sum = f.margin(row)?
+/// The sum as a forecast, in the precision of the library that trained the model.
+priv fn Forest.finish(f: Forest, sum: f64) -> f64 {
+    if f.single {
+        let s = sum.to_f32()
+        return (match f.link {
+            .Identity => s
+            // The limit is XGBoost's: beyond it the exponential is infinite.
+            .Logistic { .. } => 1.0 / (std.f32.exp(std.f32.min(-s, 88.7)) + 1.0)
+            .Exp => std.f32.exp(s)
+            .Square => s * s * std.f32.signum(s)
+        }).to_f64()
+    }
+    let s = sum / f.over
     match f.link {
-        .Identity => sum
-        // The limit is XGBoost's: beyond it the exponential is infinite.
-        .Logistic => 1.0 / (std.f32.exp(std.f32.min(-sum, 88.7)) + 1.0)
-        .Exp => std.f32.exp(sum)
+        .Identity => s
+        .Logistic { steep } => 1.0 / (std.f64.exp(-steep * s) + 1.0)
+        .Exp => std.f64.exp(s)
+        .Square => std.f64.abs(s) * s
     }
 }
+
+/// The sum of the leaves, before it becomes a probability or a count. For a random forest from
+/// LightGBM this is the sum and not the mean, as with `raw_score=True`.
+pub fn Forest.margin(f: Forest, row: [f32]) -> f32 fails { Width } { sum_of(f, row)?.to_f32() }
+
+/// As [[Forest.margin]], from and to `f64`.
+pub fn Forest.margin_f64(f: Forest, row: [f64]) -> f64 fails { Width } { sum_of(f, row)? }
+
+/// The forecast for one row. `std.f32.NAN` stands for a missing value.
+pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } { f.finish(sum_of(f, row)?).to_f32() }
+
+/// The forecast for one row of `f64`. LightGBM compares and adds in `f64`, so use this if the
+/// model was trained on `f64` and must agree with LightGBM exactly. XGBoost rounds every row to
+/// `f32`, and so does this for a model from XGBoost.
+pub fn Forest.predict_f64(f: Forest, row: [f64]) -> f64 fails { Width } { f.finish(sum_of(f, row)?) }

@@ -1,0 +1,27 @@
+namespace transilvania
+
+/// Why a model file was refused. Better no forecast than a wrong one.
+@derive(Eq, Show)
+pub enum Refused {
+    /// Not the JSON that XGBoost writes. `.ubj` files are not JSON.
+    Json { at: u64, expected: str }
+    /// Not the text that LightGBM writes. Lines count from 1.
+    Text { line: u64, expected: str }
+    /// A format of LightGBM other than `v4`.
+    Version { name: str }
+    /// A line in a LightGBM file that means nothing to this package.
+    Unknown { name: str }
+    /// `dart` and `gblinear` are not supported. Nor is any XGBoost model trained with dropout.
+    Booster { name: str }
+    Objective { name: str }
+    /// Several outputs per row: classes, targets or quantiles.
+    Outputs
+    /// A split on categories in this tree.
+    Categorical { tree: u64 }
+    /// This tree has a linear model in its leaves.
+    Linear { tree: u64 }
+    /// The nodes of this tree do not form a tree, or ask for a column that does not exist.
+    Broken { tree: u64 }
+    /// A number that is missing or makes no sense.
+    Number { name: str }
+}

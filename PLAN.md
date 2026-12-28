@@ -4,9 +4,9 @@ One milestone at a time. Stop after each and show the results.
 
 ## M1. XGBoost regression, probability and count (done)
 
-`load_xgboost`, `predict`, `margin`. 8 tests against XGBoost 3.5.0 and damaged files, and a demo.
+`load_xgboost`, `predict`, `margin`. Tests against XGBoost 3.5.0 and damaged files, and a demo.
 
-## M2. LightGBM
+## M2. LightGBM (done)
 
 `load_lightgbm` for the text file that `save_model` writes. Look up the format in LightGBM's source, do not guess it. Mind these, each with a fixture:
 - `x <= threshold` goes left, not `<`.

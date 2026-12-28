@@ -11,17 +11,29 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 ## Files
 
 - `lib.blood`: `Forest`, the walk, and what happens to the sum.
-- `xgboost.blood`: reads and checks XGBoost's JSON.
-- `fixtures/`: models and XGBoost's own answers, made by `tools/fixtures.py`. Never edit them by hand.
+- `plant.blood`: checks a tree and copies it into the forest, whatever its format.
+- `xgboost.blood`, `lightgbm.blood`: read and check a file, and turn it into `Raw` nodes for `plant`.
+- `refused.blood`: every reason to refuse a file.
+- `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
 - `examples/`: `tomorrow` (the demo) and `speed`.
 
 ## Rules
 
 - **Better no forecast than a wrong one.** Anything not understood is refused by name. Never ignore a field that changes the result.
-- **XGBoost is the judge.** A new objective or format comes with a fixture that the original library made and answered.
-- **Do not loosen a tolerance to make a test pass.** Regression is equal to the last bit: `f32`, base first, then the trees in file order.
+- **The library that trained the model is the judge.** A new objective or format comes with a fixture that the original library made and answered.
+- **Do not loosen a tolerance to make a test pass.** Regression is equal to the last bit: base first, then the trees in file order.
 - **A model file is untrusted input.** Loading may fail but never trap, and a loaded forest always finishes its walk: `plant` visits every node at most once.
-- `x < split` goes left. NaN goes where the model says.
+- `x >= split` goes right. NaN goes where the model says. A `split` of NaN sends every number left.
+
+## `f32` and `f64` in one `Forest`
+
+- `Node.split` and `Forest.base` are `f64`. An `f32` fits into it unchanged, so XGBoost loses nothing.
+- `Forest.single` is true for XGBoost: the row is rounded to `f32`, and sums and links are `f32`.
+- LightGBM's `x <= t` becomes `x < next f64 after t` when it is loaded, so there is one walk.
+- `predict` takes and gives `f32`, `predict_f64` takes and gives `f64`. Both work for both formats.
+
+## More rules
+
 - A model format becomes a `Forest`. The walk knows nothing about formats.
 - Say what was measured, on which machine. No speed claims against XGBoost without a fair setup: same rows, same threads, release build.
 - Commit per milestone. Do not push or tag without asking.

@@ -1,0 +1,184 @@
+/// LightGBM's text format, as `GBDT::SaveModelToString` and `Tree::ToString` in LightGBM 4.7 write
+/// it: a header, then the trees, then "end of trees" and notes that change no forecast.
+namespace transilvania
+
+const HEADER: [str; 11] = [
+    "version", "num_class", "num_tree_per_iteration", "label_index", "max_feature_idx", "objective"
+    "average_output", "feature_names", "monotone_constraints", "feature_infos", "tree_sizes"
+]
+
+/// The last four only occur with `is_linear=1`. Such a tree is refused for that.
+const TREE: [str; 23] = [
+    "Tree", "num_leaves", "num_cat", "split_feature", "split_gain", "threshold", "decision_type", "left_child"
+    "right_child", "leaf_value", "leaf_weight", "leaf_count", "internal_value", "internal_weight", "internal_count"
+    "cat_boundaries", "cat_threshold", "is_linear", "shrinkage"
+    "leaf_const", "num_features", "leaf_features", "leaf_coeff"
+]
+
+priv fn knows(known: [str], key: str) -> bool {
+    for k in known { if k == key { return true } }
+    false
+}
+
+/// The fields from line `at` up to the next empty line, and the line after them.
+priv struct Section { fields: Map<str, str>, next: u64 }
+
+priv fn section(lines: [str], at: u64, known: [str]) -> Section fails { Refused } {
+    let fields: Map<str, str> = Map.new()
+    let i = at
+    while i < lines.len() && !lines[i].is_empty() {
+        let line: view str = lines[i]
+        let eq = line.find("=") catch { std.NotFound { .. } => line.len() }
+        let key = line[0..eq].clone()
+        if !knows(known, key) { fail .Unknown(key) }
+        if fields.contains(key) { fail .Text { line: i + 1, expected: "$key only once" } }
+        fields.insert(key, if eq < line.len() { line[eq + 1..line.len()].clone() } else { "" })
+        i += 1
+    }
+    Section { fields, next: i }
+}
+
+priv fn text_of(s: Section, name: str) -> str fails { Refused } {
+    s.fields.lookup(name) ?? { fail .Number(name.clone()) }
+}
+
+priv fn count_of(s: Section, name: str) -> u64 fails { Refused } {
+    std.num.parse_u64(text_of(s, name)?) catch { _ => fail .Number(name.clone()) }
+}
+
+/// Exactly `want` numbers with single spaces between them.
+priv fn list_of<T>(s: Section, name: str, want: u64, parse: str -> Option<T>) -> Vec<T> fails { Refused } {
+    let text = text_of(s, name)?
+    let out: Vec<T> = []
+    if want == 0 && text.is_empty() { return out }
+    for part in text.split(" ") {
+        out.push(parse(part) ?? { fail .Number(name.clone()) })
+    }
+    if out.len() != want { fail .Number(name.clone()) }
+    out
+}
+
+priv fn whole(text: str) -> Option<i64> { (try std.num.parse_i64(text)).ok() }
+
+priv fn real(text: str) -> Option<f64> { (try std.num.parse_f64(text)).ok() }
+
+/// The value from which `x` goes right, given that it goes left if `x <= t`.
+///
+/// LightGBM's `predict` first turns all of [[NEAR_ZERO]] into 0 (`RowPairFunctionFromDenseMatric`),
+/// so a threshold in there may not divide it: all of it goes where 0 goes.
+priv fn split_of(t: f64) -> f64 {
+    if t >= -NEAR_ZERO && t < 0.0 { return -NEAR_ZERO }
+    above(if t >= 0.0 && t < NEAR_ZERO { NEAR_ZERO } else { t })
+}
+
+/// The next larger `f64` after a `t` that is not 0, so that `x <= t` is `x < above(t)`. Above infinity comes NaN, and no number
+/// is `>=` NaN: LightGBM writes `inf` for a split that only looks for missing values.
+priv fn above(t: f64) -> f64 {
+    let bits = t.to_bits()
+    std.f64.from_bits(if t > 0.0 { bits + 1 } else { bits - 1 })
+}
+
+priv fn steep_of(text: str) -> Option<f64> {
+    let digits = text.strip_prefix("sigmoid:") catch { std.NotFound { .. } => return .None }
+    let steep = std.num.parse_f64(digits) catch { std.Malformed { .. } => return .None }
+    if steep > 0.0 && std.f64.is_finite(steep) { .Some(steep) } else { .None }
+}
+
+/// The names are the ones that `ObjectiveFunction::ToString` writes.
+priv fn lightgbm_link(objective: str) -> Option<Link> {
+    let words = objective.split(" ")
+    let name = words[0]
+    if words.len() == 2 && name == "binary" {
+        return if steep_of(words[1]) is .Some(steep) { .Some(.Logistic { steep }) } else { .None }
+    }
+    if objective == "regression sqrt" { return .Some(.Square) }
+    if words.len() != 1 { return .None }
+    if name == "regression" || name == "regression_l1" || name == "huber" || name == "fair" || name == "quantile" || name == "mape" {
+        return .Some(.Identity)
+    }
+    if name == "poisson" || name == "gamma" || name == "tweedie" { return .Some(.Exp) }
+    if name == "cross_entropy" { return .Some(.Logistic { steep: 1.0 }) }
+    .None
+}
+
+/// The nodes of one tree. In the file, splits count from 0 and a leaf `i` is written as `-1 - i`.
+/// Here the leaves come after the splits.
+priv fn lightgbm_raw(s: Section, tree: u64) -> Vec<Raw> fails { Refused } {
+    if text_of(s, "is_linear")? != "0" { fail .Linear(tree) }
+    if count_of(s, "num_cat")? != 0 { fail .Categorical(tree) }
+    let leaves = count_of(s, "num_leaves")?
+    // A line has at least one byte for each number, so this also limits what is allocated.
+    if leaves == 0 || leaves > text_of(s, "leaf_value")?.len() { fail .Number("num_leaves") }
+    let splits = leaves - 1
+    let values = list_of(s, "leaf_value", leaves, real)?
+    let features = list_of(s, "split_feature", splits, whole)?
+    let thresholds = list_of(s, "threshold", splits, real)?
+    let kinds = list_of(s, "decision_type", splits, whole)?
+    let lefts = list_of(s, "left_child", splits, whole)?
+    let rights = list_of(s, "right_child", splits, whole)?
+    let raw: Vec<Raw> = []
+    for i in 0..splits {
+        let kind = kinds[i]
+        // Bit 0: categories. Bit 1: missing goes left. Bits 2 and 3: what counts as missing.
+        if kind < 0 || kind >= 12 { fail .Broken(tree) }
+        if kind % 2 == 1 { fail .Categorical(tree) }
+        let default_left = kind / 2 % 2 == 1
+        let missing = kind / 4
+        let t = thresholds[i]
+        if std.f64.is_nan(t) || features[i] < 0 || features[i] >= LEAF.to_i64() { fail .Broken(tree) }
+        raw.push(Raw {
+            split: split_of(t), leaf: false, feature: features[i].to_u32()
+            left: place(lefts[i], splits), right: place(rights[i], splits)
+            // Without a rule for missing values LightGBM takes NaN for 0.
+            missing_left: if missing == 0 { 0.0 <= t } else { default_left }
+            zero_missing: missing == 1
+        })
+    }
+    for v in values {
+        raw.push(Raw { split: v, leaf: true, feature: 0, left: 0, right: 0, missing_left: false, zero_missing: false })
+    }
+    raw
+}
+
+/// Where a child is in the list of [[lightgbm_raw]]. Far outside if the file makes no sense.
+priv fn place(child: i64, splits: u64) -> u64 {
+    if child >= splits.to_i64() || child == std.i64.MIN { return std.u64.MAX }
+    if child >= 0 { child.to_u64() } else { splits + (-(child + 1)).to_u64() }
+}
+
+/// Reads a model that LightGBM saved with `save_model("name.txt")`.
+///
+/// Uses every tree in the file, as LightGBM does. `save_model` itself leaves out what came after the
+/// best round.
+pub fn load_lightgbm(raw: [u8]) -> Forest fails { Refused } {
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail .Text { line: 1, expected: "UTF-8" } }
+    let lines = text.lines()
+    if lines.len() == 0 || lines[0] != "tree" { fail .Text { line: 1, expected: "tree" } }
+    let head = section(lines, 1, HEADER)?
+    let version = text_of(head, "version")?
+    if version != "v4" { fail .Version(version) }
+    if count_of(head, "num_class")? != 1 || count_of(head, "num_tree_per_iteration")? != 1 { fail .Outputs }
+    let objective = head.fields.lookup("objective") ?? ""
+    let link = lightgbm_link(objective) ?? { fail .Objective(objective) }
+    let names = text_of(head, "feature_names")?.split(" ")
+    let width = names.len()
+    if count_of(head, "max_feature_idx")? != width - 1 { fail .Number("max_feature_idx") }
+    let trees = text_of(head, "tree_sizes")?.split(" ").len()
+
+    let nodes: Vec<Node> = []
+    let roots: Vec<u32> = []
+    let at = head.next
+    loop {
+        while at < lines.len() && lines[at].is_empty() { at += 1 }
+        if at < lines.len() && lines[at] == "end of trees" { break }
+        let number = roots.len()
+        if at >= lines.len() || lines[at] != "Tree=$number" { fail .Text { line: at + 1, expected: "Tree=$number" } }
+        let s = section(lines, at, TREE)?
+        roots.push(plant(mut nodes, lightgbm_raw(s, number)?, number, width)?)
+        at = s.next
+    }
+    // A forest without trees has an empty list of sizes, and nothing to say.
+    if roots.len() == 0 || roots.len() != trees { fail .Number("tree_sizes") }
+    let over = if head.fields.contains("average_output") { roots.len().to_f64() } else { 1.0 }
+    Forest { nodes, roots, base: 0.0, over, link, single: false, width, names }
+}
