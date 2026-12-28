@@ -19,6 +19,7 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `tools/versus.py`, `tools/versus.c`: the comparison with XGBoost, `just versus`.
 - `tools/sweep.py`: random models against both libraries, `just sweep`. `tools/fuzz.py`: damaged files, `just fuzz`.
 - `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
+- `docs/`: for users. `docs/api.md` and `docs/errors.md` list every public function and error, so change them together with the code.
 - `examples/`: `tomorrow` (the demo), `why`, `speed`, and `answers`, which `sweep` and `fuzz` start.
 
 ## Rules

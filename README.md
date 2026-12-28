@@ -35,11 +35,7 @@ For LightGBM it is `model.save_model("load.txt")` and `transilvania.load_lightgb
 
 ### Categories
 
-A model can split on categories, such as weekdays or stations. A row holds the **number** of a category, as the model knows it: 0 for the first one, then 1, and so on. A category that the model does not know goes where the library sends it.
-
-If you train on plain numbers, those are the numbers. If you train on a pandas `DataFrame` with category columns, pandas numbers them, by default in the order of the alphabet: `fri` is 0 and `mon` is 1. An XGBoost model remembers that, so `forest.categories(0)` lists the categories of column 0 in their order. A LightGBM file does not say which column a list belongs to; look at its last line, `pandas_categorical`.
-
-This goes wrong most easily when the categories are numbers themselves: if pandas has the hours 1 to 24 as categories, the model has 0 for hour 1. Such a file is refused with `Codes`. Train on plain numbers instead, and name the column in `feature_types` (XGBoost, `"c"`) or `categorical_feature` (LightGBM).
+Not in version 0.1.0 yet. A model can split on categories, such as weekdays or stations. A row holds the **number** of a category, as the model knows it. If you train on a pandas `DataFrame`, pandas chooses those numbers: [read this first](docs/training.md#categories).
 
 ### A band instead of one number
 
@@ -61,6 +57,14 @@ let why = forest.explain(row)?
 ```
 
 `just why` shows it. The numbers are the same, to the last bit, as XGBoost's `pred_contribs=True, approx_contribs=True`. This is the simple method and not SHAP: it favours splits near the leaves. It explains the sum before it becomes a probability or a count. LightGBM has no such method to compare with, so for its models `explain` fails with `NoReasons`.
+
+## Documentation
+
+- [Guide](docs/guide.md): from Python to a forecast in Blood, step by step
+- [Training](docs/training.md): what to mind in Python, such as early stopping, categories and quantiles
+- [API](docs/api.md): every function
+- [Errors](docs/errors.md): why a model is refused, and what to do
+- [How it works](docs/how-it-works.md), for changing the code
 
 ## How exact is it?
 
@@ -100,7 +104,7 @@ One row at a time, XGBoost spends much of its time on preparing the call. For ma
 - **Only XGBoost's JSON and LightGBM's text format `v4`.** Not `.ubj`.
 - **One output per row, or a band of three quantiles.** No classes, no several targets, no trees with several values in a leaf (`multi_output_tree`).
 - **No linear trees**, no `gblinear`, and no XGBoost model trained with dropout (`dart`, `rate_drop`).
-- **Every tree in the file counts.** After early stopping, cut the model first: `model[: model.best_iteration + 1].save_model(..)`. LightGBM's `save_model` does that by itself.
+- **Every tree in the file counts.** After early stopping with XGBoost, [cut the model](docs/training.md#early-stopping) before you save it, or the forecasts are wrong.
 - **It cannot train.** For that there is [bloodboost](https://github.com/vixhal-baraiya/blood-boost), which has a file format of its own.
 
 What is not supported is refused when the model loads, with a reason. A broken or hostile file fails too and does not trap.
