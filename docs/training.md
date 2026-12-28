@@ -15,7 +15,7 @@ A classifier must have two classes. The forecast is the probability of the secon
 
 ## Early stopping
 
-**XGBoost saves every round, also those after the best one.** `XGBRegressor.predict` uses only the rounds up to the best, but this package uses every tree in the file, so the forecasts differ. Nothing warns you. Cut the model before you save it:
+**XGBoost saves every round, also those after the best one.** `XGBRegressor.predict` uses only the rounds up to the best, `Booster.predict` uses all. So it is not clear which forecast you want, and the file is refused with [`Rounds`](errors.md#rounds). Cut the model before you save it:
 
 ```python
 # After xgb.train(.., early_stopping_rounds=..)
@@ -24,6 +24,16 @@ model[: model.best_iteration + 1].save_model("m.json")
 # After XGBRegressor(early_stopping_rounds=..).fit(..)
 model.get_booster()[: model.best_iteration + 1].save_model("m.json")
 ```
+
+If you do want all rounds, take the note about the best one out of the file:
+
+```python
+booster = model.get_booster()  # or the model itself after xgb.train
+booster.set_attr(best_iteration=None)
+booster.save_model("m.json")
+```
+
+Version 0.1.0 does not check this. It loads such a file and uses all rounds.
 
 LightGBM's `save_model` leaves out the later rounds by itself.
 
@@ -38,8 +48,6 @@ LightGBM compares in `f64`. If you trained on `f64`, which is what numpy and pan
 NaN is a missing value, in training and in a row: `std.f32.NAN` or `std.f64.NAN`. If you train with another marker, such as `missing=-999` in XGBoost, write NaN in the rows for Blood. LightGBM's `zero_as_missing` is in the file and works by itself.
 
 ## Categories
-
-**Not in version 0.1.0.** It refuses such models with `Categorical`.
 
 A row holds the *number* of a category. The simplest way is to train on numbers that you choose yourself, and to name the column:
 

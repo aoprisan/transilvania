@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trains the small XGBoost and LightGBM models that the tests and the demo use. All data is made up.
 
-    pip install xgboost==3.5.0 lightgbm==4.7.0 numpy pandas && python3 tools/fixtures.py
+    pip install xgboost==3.5.0 lightgbm==4.7.0 numpy pandas scikit-learn && python3 tools/fixtures.py
 """
 import json
 import re
@@ -193,8 +193,22 @@ def save_categories():
                   lgb.Dataset(t, y), 2).save_model(OUT / f"lgb_{name}.txt")
 
 
+def save_early():
+    """Training that stopped early: the file with all rounds, and the one that was cut to the best."""
+    x, y = data(1, 300)
+    later, truth = data(8, 300)
+    test, _ = data(2, 250)
+    m = xgb.XGBRegressor(n_estimators=100, max_depth=3, learning_rate=0.9, early_stopping_rounds=4, random_state=0)
+    m.fit(x, y, eval_set=[(later, truth)], verbose=False)
+    m.save_model(OUT / "early.json")
+    m.get_booster()[: m.best_iteration + 1].save_model(OUT / "early_cut.json")
+    rows = [[None if np.isnan(v) else float(v) for v in r] for r in test]
+    (OUT / "early_cut.cases.json").write_text(json.dumps({"rows": rows, "want": m.predict(test).astype("f8").tolist()}))
+
+
 save_band()
 save_categories()
+save_early()
 for name in ("lgb_linear", "dart"):
     (OUT / f"{name}.cases.json").unlink()
 print("lightgbm", lgb.__version__)

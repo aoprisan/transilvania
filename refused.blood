@@ -14,6 +14,10 @@ pub enum Refused {
     /// `dart` and `gblinear` are not supported. Nor is any XGBoost model trained with dropout.
     Booster { name: str }
     Objective { name: str }
+    /// XGBoost stopped early, and the file has `saved` rounds although the best result came after `best`.
+    /// `XGBRegressor.predict` leaves the later ones out, and `Booster.predict` does not. Cut the model
+    /// before you save it, so that both say the same.
+    Rounds { best: u64, saved: u64 }
     /// Several outputs per row: classes, targets or quantiles.
     Outputs
     /// A split on categories in this tree makes no sense, or the sets of all trees need too much memory.

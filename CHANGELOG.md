@@ -1,8 +1,9 @@
 # Changelog
 
-## Not released yet
+## 0.2.0 (2026-12-28)
 
 - Splits on categories, for XGBoost and LightGBM. Before, such models were refused.
+- **Changed:** an XGBoost file with rounds after the best one is refused with the new `Refused.Rounds`. Version 0.1.0 loaded it and used all rounds, so its forecasts differed from `XGBRegressor.predict`. Cut the model before you save it.
 - `Forest.categories` and `BandForest.categories` list the categories of a column, if an XGBoost file has them.
 - **Changed:** a model that was trained on a pandas category of numbers is refused with the new `Refused.Codes` if pandas numbered them differently. Version 0.1.0 loaded such a file if no tree split on a category.
 - Documentation in `docs/`.

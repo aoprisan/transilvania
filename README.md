@@ -11,7 +11,7 @@ The name: *trans silvam*, Latin for "beyond the forest".
 It needs Blood 0.0.25. In your project:
 
 ```sh
-blood pkg add github:aoprisan/transilvania@v0.1.0
+blood pkg add github:aoprisan/transilvania@v0.2.0
 ```
 
 In Python, once:
@@ -35,7 +35,7 @@ For LightGBM it is `model.save_model("load.txt")` and `transilvania.load_lightgb
 
 ### Categories
 
-Not in version 0.1.0 yet. A model can split on categories, such as weekdays or stations. A row holds the **number** of a category, as the model knows it. If you train on a pandas `DataFrame`, pandas chooses those numbers: [read this first](docs/training.md#categories).
+A model can split on categories, such as weekdays or stations. A row holds the **number** of a category, as the model knows it. If you train on a pandas `DataFrame`, pandas chooses those numbers: [read this first](docs/training.md#categories).
 
 ### A band instead of one number
 
@@ -104,7 +104,7 @@ One row at a time, XGBoost spends much of its time on preparing the call. For ma
 - **Only XGBoost's JSON and LightGBM's text format `v4`.** Not `.ubj`.
 - **One output per row, or a band of three quantiles.** No classes, no several targets, no trees with several values in a leaf (`multi_output_tree`).
 - **No linear trees**, no `gblinear`, and no XGBoost model trained with dropout (`dart`, `rate_drop`).
-- **Every tree in the file counts.** After early stopping with XGBoost, [cut the model](docs/training.md#early-stopping) before you save it, or the forecasts are wrong.
+- **Every tree in the file counts.** After early stopping with XGBoost, [cut the model](docs/training.md#early-stopping) before you save it. Otherwise it is refused.
 - **It cannot train.** For that there is [bloodboost](https://github.com/vixhal-baraiya/blood-boost), which has a file format of its own.
 
 What is not supported is refused when the model loads, with a reason. A broken or hostile file fails too and does not trap.

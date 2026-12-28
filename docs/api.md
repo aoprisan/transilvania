@@ -48,7 +48,7 @@ For a random forest from LightGBM, `margin` is the sum and `predict` the mean.
 | `forest.names() -> [str]` | the columns in order; empty if an XGBoost model was trained without names |
 | `forest.categories(column: u64) -> [str]` | the categories of a column in the order of their numbers |
 
-`categories` is not in version 0.1.0. It is empty for a column without categories, for LightGBM, and for a model that was not trained on a table with category columns.
+`categories` is empty for a column without categories, for LightGBM, and for a model that was not trained on a table with category columns.
 
 ```blood
 /// The number that stands for a category in a row.

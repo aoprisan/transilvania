@@ -3,7 +3,10 @@ namespace transilvania
 @derive(std.Json) priv struct Head { learner: HeadLearner }
 @derive(std.Json) priv struct HeadLearner {
     gradient_booster: Named, objective: Objective, learner_model_param: Param, feature_names: Option<Vec<str>>
+    attributes: Option<Attributes>
 }
+/// Counts from 0. Only a model that stopped early has it, and a model that was cut has lost it.
+@derive(std.Json) priv struct Attributes { best_iteration: Option<str> }
 @derive(std.Json) priv struct Named { name: str }
 @derive(std.Json) priv struct Objective { name: str, quantile_loss_param: Option<Quantiles> }
 @derive(std.Json) priv struct Quantiles { quantile_alpha: str }
@@ -16,6 +19,8 @@ namespace transilvania
     trees: Vec<Tree>
     /// Which output each tree belongs to.
     tree_info: Option<Vec<u64>>
+    /// Where the trees of each round start, and the end.
+    iteration_indptr: Option<Vec<u64>>
     /// Only a dropout model has it. XGBoost 3.5 calls those `gbtree` as well.
     weight_drop: Option<Vec<f32>>
     cats: Option<Cats>
@@ -206,6 +211,13 @@ priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
 
     let model = read<Body>(raw)?.learner.gradient_booster.model
     if model.weight_drop is .Some(_) { fail .Booster("dart") }
+    if head.attributes is .Some(a) && a.best_iteration is .Some(text) {
+        let best = std.num.parse_u32(text) catch { _ => fail .Number("best_iteration") }
+        let starts = model.iteration_indptr ?? []
+        if starts.len() < 2 { fail .Number("iteration_indptr") }
+        let used = best.to_u64() + 1
+        if used < starts.len() - 1 { fail .Rounds { best: used, saved: starts.len() - 1 } }
+    }
     let owner = model.tree_info ?? Vec.filled(model.trees.len(), 0)
     if owner.len() != model.trees.len() { fail .Number("tree_info") }
     for o in owner { if o >= outputs { fail .Outputs } }
@@ -232,8 +244,8 @@ priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
 
 /// Reads a model that XGBoost saved with `save_model("name.json")`.
 ///
-/// Uses every tree in the file, as `Booster.predict` does. After early stopping, cut the model
-/// to its best round before saving it.
+/// Uses every tree in the file, as `Booster.predict` does. If training stopped early, a file with rounds
+/// after the best one is refused with `Rounds`.
 pub fn load_xgboost(raw: [u8]) -> Forest fails { Refused } {
     let all = load_outputs(raw, 1)?
     all.pop() ?? { fail .Outputs }

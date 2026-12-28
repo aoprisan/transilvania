@@ -14,9 +14,10 @@ In a text, `"$why"` gives the name and the details, such as `Refused.Objective {
 | `Unknown { name }` | A LightGBM file has a line that this package does not know. It could change the forecast. | Please report it, with the LightGBM version. |
 | `Booster { name }` | `gblinear`, or an XGBoost model trained with dropout. | Train with `gbtree` and without `rate_drop`. |
 | `Objective { name }` | An objective that is not supported. The name is empty if a LightGBM model has its own. | Choose one from the [table](../README.md#how-exact-is-it). |
+| `Rounds { best, saved }` | See [below](#rounds). | Cut the model before you save it. |
 | `Outputs` | Several classes, targets or quantiles. | For three quantiles use `load_xgboost_band`. Otherwise train one model for each output. |
 | `Linear { tree }` | LightGBM's `linear_tree`. | Train without it. |
-| `Categorical { tree }` | The categories of a split make no sense, or all sets together need more than 256 MB. In version 0.1.0: any split on categories. | Save the file again, or use fewer categories. |
+| `Categorical { tree }` | The categories of a split make no sense, or all sets together need more than 256 MB. | Save the file again, or use fewer categories. |
 | `Codes { column }` | See [below](#codes). | Train on plain numbers. |
 | `Broken { tree }` | The nodes do not form a tree. | The file is damaged. Save it again. |
 | `Number { name }` | A number is missing or makes no sense. | The file is damaged. Save it again. |
@@ -26,6 +27,12 @@ In a text, `"$why"` gives the name and the details, such as `Refused.Objective {
 The categories of a column are numbers, but the model has other numbers for them. With the hours 1 to 24 as a pandas category, the model has 0 for hour 1. A row with 7 would silently get the forecast for hour 8.
 
 Train on plain numbers, and [mark the column as a category](training.md#categories). Or let the categories count from 0 without gaps, so that both are the same.
+
+### `Rounds`
+
+XGBoost stopped early: the best result came after `best` rounds, but the file has all `saved` rounds. In Python, `XGBRegressor.predict` leaves out the later ones and `Booster.predict` does not, so the two give different forecasts.
+
+[Cut the model](training.md#early-stopping) to the best round, or remove the note about it if you want all of them.
 
 ## When asking for a forecast
 

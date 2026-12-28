@@ -112,3 +112,27 @@ test "damaged files never trap, and what loads can be used" {
         }
     }
 }
+
+test "rounds after the best one are refused, and a model that was cut gives what XGBRegressor gives" {
+    provide { std.sys.SystemFs } {
+        let all = try load_xgboost(std.sys.Fs.read("fixtures/early.json")?)
+        assert all is .Err(.Rounds { best, saved }) && saved == best + 4
+        assert worst("early_cut")? == 0.0
+    }
+}
+
+/// `small` with one round, and what the file says about the best one.
+priv fn stopped(best: str, starts: str) -> Vec<u8> {
+    let s = std.text.replace(small(), "\"trees\":", "\"iteration_indptr\":$starts,\"trees\":")
+    std.bytes.of_str(std.text.replace(s, "\"feature_names\":", "\"attributes\":{\"best_iteration\":\"$best\"},\"feature_names\":"))
+}
+
+test "the best round is checked against the rounds in the file" {
+    // The last round was the best, or there is nothing to compare.
+    assert load_xgboost(stopped("0", "[0,1]"))?.trees() == 1
+    assert load_xgboost(with("\"feature_names\":", "\"attributes\":{\"best_score\":\"1\"},\"feature_names\":"))?.trees() == 1
+    assert (try load_xgboost(stopped("0", "[0,0,1]"))) is .Err(.Rounds { best: 1, saved: 2 })
+    assert (try load_xgboost(stopped("x", "[0,1]"))) is .Err(.Number("best_iteration"))
+    assert (try load_xgboost(stopped("-1", "[0,1]"))) is .Err(.Number("best_iteration"))
+    assert (try load_xgboost(stopped("0", "[]"))) is .Err(.Number("iteration_indptr"))
+}
