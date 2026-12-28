@@ -1,0 +1,34 @@
+export PATH := env_var('HOME') + "/.blood/bin:" + env_var('PATH')
+
+default: ci
+
+# Install the pinned compiler
+setup:
+    curl -fsSLo /tmp/blood-install.sh https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
+    sh /tmp/blood-install.sh --version 0.0.25
+
+fetch:
+    blood pkg fetch
+
+check:
+    blood check --all-errors
+
+test *args:
+    blood test {{args}}
+
+lint:
+    blood lint
+
+# Tomorrow's load, hour by hour
+demo:
+    blood run transilvania_examples.tomorrow.main
+
+# Nanoseconds for one forecast
+speed:
+    blood run --release transilvania_examples.speed.main
+
+# Train the test models again (needs Python with xgboost and numpy)
+fixtures:
+    python3 tools/fixtures.py
+
+ci: fetch check test

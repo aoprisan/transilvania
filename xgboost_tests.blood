@@ -1,0 +1,96 @@
+namespace transilvania
+
+@derive(std.Json) struct Cases { rows: Vec<Vec<Option<f32>>>, want: Vec<f32> }
+
+priv fn row_of(cells: [Option<f32>]) -> Vec<f32> {
+    let row: Vec<f32> = []
+    for c in cells { row.push(c ?? std.f32.NAN) }
+    row
+}
+
+/// The largest difference to what XGBoost itself said, as a share of the value.
+priv fn worst(name: str) -> f32 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Refused, Width } {
+    let forest = load_xgboost(std.sys.Fs.read("fixtures/$name.json")?)?
+    let cases = std.json.decode<Cases>(std.sys.Fs.read_text("fixtures/$name.cases.json")?)?
+    if cases.rows.len() < 200 { return std.f32.INFINITY }
+    let worst: f32 = 0.0
+    for i in 0..cases.rows.len() {
+        let want = cases.want[i]
+        let off = std.f32.abs(forest.predict(row_of(cases.rows[i]))? - want) / std.f32.abs(want)
+        // Written this way round, NaN counts as wrong.
+        if !(off <= worst) { worst = off }
+    }
+    worst
+}
+
+test "regression gives exactly what XGBoost gives" {
+    provide { std.sys.SystemFs } { assert worst("load")? == 0.0 }
+}
+
+test "uneven trees and single leaves give exactly what XGBoost gives" {
+    provide { std.sys.SystemFs } { assert worst("pruned")? == 0.0 }
+}
+
+test "probabilities agree to float rounding" {
+    provide { std.sys.SystemFs } { assert worst("peak")? <= 0.000001 }
+}
+
+test "counts agree to float rounding" {
+    provide { std.sys.SystemFs } { assert worst("calls")? <= 0.000001 }
+}
+
+/// One split on column 1 of 2: below 5 gives 10, otherwise 20. A missing value goes right.
+priv fn small() -> str {
+    r#"{"learner":{"feature_names":["a","b"],"gradient_booster":{"model":{"trees":[{"left_children":[1,-1,-1],"right_children":[2,-1,-1],"split_indices":[1,0,0],"split_conditions":[5,10,20],"default_left":[0,0,0],"split_type":[0,0,0]}]},"name":"gbtree"},"learner_model_param":{"base_score":"[1E0]","num_class":"0","num_feature":"2","num_target":"1"},"objective":{"name":"reg:squarederror"}}}"#
+}
+
+priv fn with(old: str, new: str) -> Vec<u8> { std.bytes.of_str(std.text.replace(small(), old, new)) }
+
+test "a model small enough to check by hand" {
+    let f = load_xgboost(std.bytes.of_str(small()))?
+    assert f.width() == 2 && f.trees() == 1
+    assert f.names().len() == 2 && f.names()[1] == "b"
+    assert f.predict([0.0, 4.9])? == 11.0
+    assert f.predict([0.0, 5.0])? == 21.0
+    assert f.predict([0.0, std.f32.NAN])? == 21.0
+    assert (try f.predict([1.0])) == .Err(Width { want: 2, got: 1 })
+}
+
+test "what is not supported is refused by name" {
+    assert (try load_xgboost(with("gbtree", "dart"))) is .Err(.Booster(_))
+    assert (try load_xgboost(with("reg:squarederror", "rank:ndcg"))) is .Err(.Objective(_))
+    assert (try load_xgboost(with("\"num_class\":\"0\"", "\"num_class\":\"3\""))) is .Err(.Outputs)
+    assert (try load_xgboost(with("[1E0]", "[1E0,2E0]"))) is .Err(.Outputs)
+    assert (try load_xgboost(with("\"split_type\":[0", "\"split_type\":[1"))) is .Err(.Categorical(0))
+}
+
+test "a broken tree is refused" {
+    // A loop, a child outside the tree, one child twice, a missing column, lists of unequal length.
+    assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[0"))) is .Err(.Broken(0))
+    assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[9"))) is .Err(.Broken(0))
+    assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[2"))) is .Err(.Broken(0))
+    assert (try load_xgboost(with("\"split_indices\":[1", "\"split_indices\":[7"))) is .Err(.Broken(0))
+    assert (try load_xgboost(with("[5,10,20]", "[5,10]"))) is .Err(.Broken(0))
+    assert (try load_xgboost(with("[1E0]", "soon"))) is .Err(.Number(_))
+    assert (try load_xgboost(with("}", ""))) is .Err(.Json { .. })
+}
+
+test "damaged files never trap, and what loads can be used" {
+    let whole = std.bytes.of_str(small())
+    verify.property(seed: 11, trials: 3000) { mut t =>
+        let raw = whole.clone()
+        for _ in 0..t.uint_span(1, 4) {
+            let at = t.uint_span(0, raw.len() - 1)
+            // Mostly digits and signs: those keep the file readable and change what it says.
+            raw[at] = if t.bool() { (48 + t.uint_span(0, 9)).to_u8() } else { t.draw<u8>() }
+        }
+        match (try load_xgboost(raw)) {
+            .Err(_) => true
+            .Ok(f) => {
+                if f.width() > 1000 { return true }
+                let row: Vec<f32> = Vec.filled(f.width(), std.f32.NAN)
+                (try f.predict(row)).is_ok()
+            }
+        }
+    }
+}

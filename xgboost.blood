@@ -1,0 +1,128 @@
+namespace transilvania
+
+/// Why a model file was refused. Better no forecast than a wrong one.
+@derive(Eq, Show)
+pub enum Refused {
+    /// Not the JSON that XGBoost writes. `.ubj` files are not JSON.
+    Json { at: u64, expected: str }
+    /// `dart` and `gblinear` are not supported.
+    Booster { name: str }
+    Objective { name: str }
+    /// Several outputs per row: classes, targets or quantiles.
+    Outputs
+    /// A split on categories in this tree.
+    Categorical { tree: u64 }
+    /// The nodes of this tree do not form a tree, or ask for a column that does not exist.
+    Broken { tree: u64 }
+    /// A number that is missing or makes no sense.
+    Number { name: str }
+}
+
+@derive(std.Json) priv struct Head { learner: HeadLearner }
+@derive(std.Json) priv struct HeadLearner {
+    gradient_booster: Named, objective: Named, learner_model_param: Param, feature_names: Option<Vec<str>>
+}
+@derive(std.Json) priv struct Named { name: str }
+@derive(std.Json) priv struct Param { base_score: str, num_class: str, num_feature: str, num_target: Option<str> }
+
+@derive(std.Json) priv struct Body { learner: BodyLearner }
+@derive(std.Json) priv struct BodyLearner { gradient_booster: Booster }
+@derive(std.Json) priv struct Booster { model: Model }
+@derive(std.Json) priv struct Model { trees: Vec<Tree> }
+@derive(std.Json) priv struct Tree {
+    left_children: Vec<i32>
+    right_children: Vec<i32>
+    split_indices: Vec<u32>
+    split_conditions: Vec<f32>
+    default_left: Vec<u8>
+    split_type: Vec<u8>
+}
+
+priv fn read<T: std.Json>(raw: [u8]) -> T fails { Refused } {
+    std.json.decode_bytes<T>(raw) catch {
+        std.json.Bad { at, expected, .. } => fail .Json { at, expected }
+    }
+}
+
+priv fn link_of(objective: str) -> Option<Link> {
+    if objective == "reg:squarederror" || objective == "reg:absoluteerror" { return .Some(.Identity) }
+    if objective == "binary:logistic" || objective == "reg:logistic" { return .Some(.Logistic) }
+    if objective == "count:poisson" || objective == "reg:gamma" || objective == "reg:tweedie" { return .Some(.Exp) }
+    .None
+}
+
+/// The base score as the sum of the leaves starts. The file has it as a result, such as a
+/// probability. XGBoost 3 writes it in brackets, because there can be several.
+priv fn base_of(text: str, link: Link) -> f32 fails { Refused } {
+    let inner = if text.starts_with("[") && text.ends_with("]") { text[1..text.len() - 1].clone() } else { text.clone() }
+    if inner.contains(",") { fail .Outputs }
+    let score = std.num.parse_f32(inner) catch { _ => fail .Number("base_score") }
+    let base = match link {
+        .Identity => score
+        .Logistic => -std.f32.ln(1.0 / score - 1.0)
+        .Exp => std.f32.ln(score)
+    }
+    // NaN and infinity fail this too.
+    if !(base > -1.0e30 && base < 1.0e30) { fail .Number("base_score") }
+    base
+}
+
+/// Copies one tree, root first. Visits each node at most once, so a loop in the file cannot
+/// become a loop in a walk. Nodes that nobody can reach are left out.
+priv fn plant(mut nodes: Vec<Node>, t: Tree, tree: u64, width: u64) -> u32 fails { Refused } {
+    let n = t.left_children.len()
+    let same = t.right_children.len() == n && t.split_indices.len() == n && t.split_conditions.len() == n
+        && t.default_left.len() == n && t.split_type.len() == n
+    if n == 0 || !same || nodes.len() + n >= LEAF.to_u64() { fail .Broken(tree) }
+    let root = nodes.len().to_u32()
+    let seen: Vec<bool> = Vec.filled(n, false)
+    // (index in the file, index in `nodes`)
+    let todo: Vec<(u64, u64)> = [(0, nodes.len())]
+    seen[0] = true
+    nodes.push(Node { split: 0.0, feature: LEAF, left: 0, right: 0, missing_left: false })
+    loop {
+        let (from, to) = todo.pop() ?? { break }
+        let l = t.left_children[from]
+        let r = t.right_children[from]
+        let split = t.split_conditions[from]
+        if std.f32.is_nan(split) { fail .Broken(tree) }
+        if l == -1 && r == -1 {
+            nodes[to].split = split
+            continue
+        }
+        if l < 0 || r < 0 { fail .Broken(tree) }
+        let (l, r) = (l.to_u64(), r.to_u64())
+        let feature = t.split_indices[from]
+        if t.split_type[from] != 0 { fail .Categorical(tree) }
+        if l >= n || r >= n || l == r || seen[l] || seen[r] || feature.to_u64() >= width { fail .Broken(tree) }
+        seen[l] = true
+        seen[r] = true
+        let at = nodes.len()
+        nodes.push(Node { split: 0.0, feature: LEAF, left: 0, right: 0, missing_left: false })
+        nodes.push(Node { split: 0.0, feature: LEAF, left: 0, right: 0, missing_left: false })
+        nodes[to] = Node { split, feature, left: at.to_u32(), right: (at + 1).to_u32(), missing_left: t.default_left[from] != 0 }
+        todo.push((l, at))
+        todo.push((r, at + 1))
+    }
+    root
+}
+
+/// Reads a model that XGBoost saved with `save_model("name.json")`.
+///
+/// Uses every tree in the file, as `Booster.predict` does. After early stopping, cut the model
+/// to its best round before saving it.
+pub fn load_xgboost(raw: [u8]) -> Forest fails { Refused } {
+    let head = read<Head>(raw)?.learner
+    if head.gradient_booster.name != "gbtree" { fail .Booster(head.gradient_booster.name.clone()) }
+    let link = link_of(head.objective.name) ?? { fail .Objective(head.objective.name.clone()) }
+    let p = head.learner_model_param
+    let targets = p.num_target ?? "1"
+    if p.num_class != "0" && p.num_class != "1" || targets != "1" && targets != "0" { fail .Outputs }
+    let width = std.num.parse_u64(p.num_feature) catch { _ => fail .Number("num_feature") }
+    let base = base_of(p.base_score, link)?
+    let body = read<Body>(raw)?
+    let nodes: Vec<Node> = []
+    let roots: Vec<u32> = []
+    for t in body.learner.gradient_booster.model.trees { roots.push(plant(mut nodes, t, roots.len(), width)?) }
+    Forest { nodes, roots, base, link, width, names: head.feature_names ?? [] }
+}

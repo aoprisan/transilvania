@@ -1,0 +1,69 @@
+/// Runs forests of decision trees that were trained elsewhere. Pure: no files, no clock, no
+/// threads.
+///
+/// [[load_xgboost]] turns a model file into a [[Forest]], and [[Forest.predict]] walks through it.
+namespace transilvania
+
+/// Marks a leaf in [[Node.feature]].
+const LEAF: u32 = 0xffffffff
+
+/// One node. A leaf keeps its value in `split`.
+@derive(Copy, Eq)
+priv struct Node { split: f32, feature: u32, left: u32, right: u32, missing_left: bool }
+
+/// What happens to the sum of the leaves.
+@derive(Copy, Eq, Show)
+priv enum Link { Identity, Logistic, Exp }
+
+/// A model that is ready to use. Every walk ends: children always come after their parent.
+pub struct Forest {
+    priv nodes: Vec<Node>,
+    priv roots: Vec<u32>,
+    /// The sum before the first tree.
+    priv base: f32,
+    priv link: Link,
+    priv width: u64,
+    priv names: Vec<str>,
+}
+
+/// A row with the wrong number of values.
+@derive(Copy, Eq, Show)
+pub struct Width { pub want: u64, pub got: u64 }
+
+/// How many values a row must have.
+pub fn Forest.width(f: Forest) -> u64 { f.width }
+
+pub fn Forest.trees(f: Forest) -> u64 { f.roots.len() }
+
+/// The names of the columns in order. Empty if the model was trained without names.
+pub fn Forest.names(f: Forest) -> [str] { f.names.view_of() }
+
+/// Goes from one root to a leaf.
+priv fn walk(nodes: [Node], root: u32, row: [f32]) -> f32 {
+    let at = root.to_u64()
+    loop {
+        let n = nodes[at]
+        if n.feature == LEAF { break n.split }
+        let x = row[n.feature.to_u64()]
+        let left = if std.f32.is_nan(x) { n.missing_left } else { x < n.split }
+        at = (if left { n.left } else { n.right }).to_u64()
+    }
+}
+
+/// The sum of the leaves, before it becomes a probability or a count.
+pub fn Forest.margin(f: Forest, row: [f32]) -> f32 fails { Width } {
+    if row.len() != f.width { fail Width { want: f.width, got: row.len() } }
+    let sum = f.base
+    for root in f.roots { sum += walk(f.nodes.view_of(), root, row) }
+    sum
+}
+
+/// The forecast for one row. `std.f32.NAN` stands for a missing value.
+pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } {
+    let sum = f.margin(row)?
+    match f.link {
+        .Identity => sum
+        .Logistic => 1.0 / (std.f32.exp(-sum) + 1.0)
+        .Exp => std.f32.exp(sum)
+    }
+}

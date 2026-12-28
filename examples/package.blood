@@ -1,0 +1,5 @@
+Package {
+    name: "transilvania_examples"
+    entry: "transilvania_examples.tomorrow.main"
+    deps: [Dep { name: "transilvania", source: .Path { path: ".." }, caps: [] }]
+}

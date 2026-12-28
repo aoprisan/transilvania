@@ -1,0 +1,28 @@
+/// Tomorrow's load, hour by hour, from a model that XGBoost trained on made-up data.
+namespace transilvania_examples.tomorrow
+
+@derive(Eq, Show) priv struct Fault { msg: str }
+
+priv fn run(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Fault { msg: "$path: ${kind.message()}" } }
+    let forest = transilvania.load_xgboost(raw) catch { e => fail Fault { msg: "$path: $e" } }
+    let out = "${forest.trees()} trees, columns: ${std.text.join(forest.names().to_vec(), ", ")}\n\n"
+    let monday: f32 = 0.0
+    for hour in 0u64..24 {
+        // Coldest at 4 in the morning, warmest at 16.
+        let swing = std.f32.cos((hour.to_f32() - 16.0) / 24.0 * std.f32.TAU)
+        // The cloud sensor is out until noon: a missing value is no problem for a tree.
+        let cloud = if hour < 12 { std.f32.NAN } else { 0.4 }
+        let row: Vec<f32> = [hour.to_f32(), monday, 2.0 + 5.0 * swing, cloud]
+        let mw = forest.predict(row) catch { transilvania.Width { want, got } => fail Fault { msg: "the model wants $want values, not $got" } }
+        let clock = if hour < 10 { "0$hour" } else { "$hour" }
+        out.push("$clock:00  ${mw.to_i32()} MW  ${std.text.repeat("#", (mw / 10.0).to_u64())}\n")
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(out)) catch { std.sys.IoError { .. } => fail Fault { msg: "writing output" } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run("fixtures/load.json")?; 0 } catch { Fault { msg } => { std.sys.Stdio.eprintln("error: $msg"); 1 } }
+    }
+}
