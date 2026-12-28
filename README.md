@@ -67,6 +67,8 @@ The tests compare 250 rows per model with what XGBoost 3.5.0 itself says, missin
 | LightGBM | `binary`, `cross_entropy` | about 2e-15 of the value at most (`binary` is tested) |
 | LightGBM | `poisson`, `gamma`, `tweedie` | at most 1e-15 of the value (`poisson` is tested) |
 
+`just sweep` looks further: it trains 2,000 small random models, asks both libraries, and compares every answer, those of `explain` and of the bands included. `just fuzz` damages the model files in `fixtures/` 20,000 times and checks that none of them traps. Both take a number and a seed, such as `just sweep 500 7`.
+
 ## How fast is it?
 
 Nanoseconds per row, one thread, measured on a virtual machine with an Intel Xeon at 2.10 GHz (Linux, 4 vCPUs). XGBoost 3.5.0 is called through its C interface, so Python does not slow it down. Both get the same models and the same 10,000 random rows, and both sums agree.

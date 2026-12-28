@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- `just sweep` compares random models with XGBoost and LightGBM, and `just fuzz` loads damaged files. The library is unchanged.
+
 ## 0.1.0 (2026-12-28)
 
 The first version, for Blood 0.0.25.

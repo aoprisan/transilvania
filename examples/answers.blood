@@ -1,0 +1,102 @@
+/// Answers for many model files at once. `tools/sweep.py` and `tools/fuzz.py` start it.
+///
+/// For `m.json` or `m.txt` it reads the rows from `m.rows` and writes `m.answers`, both plain `f64`.
+/// Without `m.rows` it makes up three rows. A refused model is a line on the output and not an error.
+namespace transilvania_examples.answers
+
+@derive(Eq, Show) priv struct Fault { msg: str }
+
+/// A damaged file can ask for a row of four billion values.
+const WIDEST: u64 = 100_000
+
+priv fn rows_for(path: str, width: u64) -> Vec<f64> needs { std.sys.Fs } fails { Fault } {
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail Fault { msg: "$path: ${kind.message()}" } }
+    if !there {
+        let out: Vec<f64> = []
+        let made_up: [f64; 3] = [0.5, std.f64.NAN, -1.0e30]
+        for x in made_up { for _ in 0..width { out.push(x) } }
+        return out
+    }
+    let bits = read(path)?
+    [std.f64.from_bits(std.bytes.load_u64_le(bits, i * 8)) for i in 0..bits.len() / 8]
+}
+
+priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fault } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Fault { msg: "$path: ${kind.message()}" } }
+}
+
+/// First every row on its own, then all rows at once, then the reasons if there are any: for each row
+/// the columns and the base, as XGBoost orders them.
+priv fn forest(f: transilvania.Forest, rows: [f64]) -> Vec<f64> fails { transilvania.Width } {
+    let width = f.width()
+    let out: Vec<f64> = []
+    for i in 0..rows.len() / width { out.push(f.predict_f64(rows[i * width..(i + 1) * width])?) }
+    for y in f.predict_rows_f64(rows)? { out.push(y) }
+    for i in 0..rows.len() / width {
+        let row: Vec<f32> = [x.to_f32() for x in rows[i * width..(i + 1) * width]]
+        let why = f.explain(row) catch {
+            transilvania.NoReasons { .. } => { return out }
+            transilvania.Width { want, got } => fail transilvania.Width { want, got }
+        }
+        for x in why.columns { out.push(x.to_f64()) }
+        out.push(why.base.to_f64())
+    }
+    out
+}
+
+/// Low, middle and high for each row.
+priv fn band(b: transilvania.BandForest, rows: [f64]) -> Vec<f64> fails { transilvania.Width, transilvania.Crossed } {
+    let width = b.width()
+    let out: Vec<f64> = []
+    for i in 0..rows.len() / width {
+        let y = b.predict_f64(rows[i * width..(i + 1) * width])?
+        out.push(y.low)
+        out.push(y.mid)
+        out.push(y.high)
+    }
+    out
+}
+
+/// What happened, for one line of output.
+priv fn answer(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let raw = read(path)?
+    let stem = path[0..path.len() - 4].clone()
+    if path.ends_with(".json") { stem = path[0..path.len() - 5].clone() }
+    let loaded = if path.ends_with(".json") { try transilvania.load_xgboost(raw) } else { try transilvania.load_lightgbm(raw) }
+    let out: Vec<f64> = []
+    match loaded {
+        .Ok(f) => {
+            if f.width() > WIDEST { return "wide" }
+            let rows = rows_for("$stem.rows", f.width())?
+            out = forest(f, rows) catch { e => fail Fault { msg: "$path: $e" } }
+        }
+        .Err(.Outputs) => {
+            let b = transilvania.load_xgboost_band(raw) catch { why => { return "refused $why" } }
+            if b.width() > WIDEST { return "wide" }
+            let rows = rows_for("$stem.rows", b.width())?
+            out = band(b, rows) catch {
+                transilvania.Width { .. } => fail Fault { msg: "$path: the rows have the wrong width" }
+                transilvania.Crossed { .. } => fail Fault { msg: "$path: the band crosses" }
+            }
+        }
+        .Err(why) => { return "refused $why" }
+    }
+    let bytes = std.bytes.Bytes.new()
+    for y in out { bytes.push_u64_le(y.to_bits()) }
+    std.sys.Fs.write("$stem.answers", std.bytes.Bytes.into_vec(move bytes)) catch {
+        std.sys.IoError { kind, .. } => fail Fault { msg: "$stem.answers: ${kind.message()}" }
+    }
+    "answered"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            for path in std.os.args() {
+                let what = answer(path)?
+                std.sys.Stdio.write_out(std.bytes.of_str("$path $what\n")) catch { std.sys.IoError { .. } => fail Fault { msg: "writing output" } }
+            }
+            0
+        } catch { Fault { msg } => { std.sys.Stdio.eprintln("error: $msg"); 1 } }
+    }
+}

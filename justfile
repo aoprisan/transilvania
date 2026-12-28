@@ -35,6 +35,14 @@ speed:
 versus:
     python3 tools/versus.py
 
+# 2,000 random models against XGBoost and LightGBM: `just sweep MODELS SEED` (needs Python with xgboost, lightgbm and numpy)
+sweep *args:
+    python3 tools/sweep.py {{args}}
+
+# 20,000 damaged model files, none of which may trap: `just fuzz FILES SEED` (needs Python)
+fuzz *args:
+    python3 tools/fuzz.py {{args}}
+
 # Train the test models again (needs Python with xgboost, lightgbm and numpy)
 fixtures:
     python3 tools/fixtures.py

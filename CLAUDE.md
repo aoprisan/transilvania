@@ -6,7 +6,7 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 
 - Blood is pinned to 0.0.25 in `workspace.blood`. Do not bump it as a side effect of other work.
 - Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.25/share/skill/std.sig`.
-- Run `just ci` after every edit. No FFI and no `unsafe`.
+- Run `just ci` after every edit. After a change to loading or to the walk, also `just sweep` and `just fuzz`. No FFI and no `unsafe`.
 
 ## Files
 
@@ -17,8 +17,9 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `explain.blood`: how much each column moved a forecast.
 - `refused.blood`: every reason to refuse a file.
 - `tools/versus.py`, `tools/versus.c`: the comparison with XGBoost, `just versus`.
+- `tools/sweep.py`: random models against both libraries, `just sweep`. `tools/fuzz.py`: damaged files, `just fuzz`.
 - `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
-- `examples/`: `tomorrow` (the demo), `why` and `speed`.
+- `examples/`: `tomorrow` (the demo), `why`, `speed`, and `answers`, which `sweep` and `fuzz` start.
 
 ## Rules
 
