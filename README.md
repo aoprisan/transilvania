@@ -8,6 +8,12 @@ The name: *trans silvam*, Latin for "beyond the forest".
 
 ## Use it
 
+It needs Blood 0.0.25. In your project:
+
+```sh
+blood pkg add github:aoprisan/transilvania@v0.1.0
+```
+
 In Python, once:
 
 ```python
@@ -58,7 +64,7 @@ The tests compare 250 rows per model with what XGBoost 3.5.0 itself says, missin
 | XGBoost | `binary:logistic`, `reg:logistic` | at most one part in a million (`binary` is tested) |
 | XGBoost | `count:poisson`, `reg:gamma`, `reg:tweedie` | at most one part in a million (`poisson` is tested) |
 | LightGBM | `regression`, `regression_l1`, `huber`, `fair`, `quantile`, `mape` | none, to the last bit (`regression` and `quantile` are tested, `regression` also with `reg_sqrt`, `dart` and `rf`) |
-| LightGBM | `binary`, `cross_entropy` | at most 1e-15 of the value (`binary` is tested) |
+| LightGBM | `binary`, `cross_entropy` | about 2e-15 of the value at most (`binary` is tested) |
 | LightGBM | `poisson`, `gamma`, `tweedie` | at most 1e-15 of the value (`poisson` is tested) |
 
 ## How fast is it?

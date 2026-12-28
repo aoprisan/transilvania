@@ -35,9 +35,11 @@ Kept, each measured against the version before it:
 
 Dropped: eight trees side by side with branches (slower), and a list of start positions for each lane (slowed down single rows). Not tried: SIMD gathers, which Blood 0.0.25 does not have, and threads.
 
-## M6. Release 0.1.0
+## M6. Release 0.1.0 (ready, tag missing)
 
 Changelog, tag, and a check that `blood pkg add` works from an empty project.
+
+The check passed with a local clone and a local tag. Left to do: put the date in `CHANGELOG.md`, then tag `v0.1.0` and push the tag. Until then the `blood pkg add` line in the README does not work.
 
 ## Later, maybe
 
