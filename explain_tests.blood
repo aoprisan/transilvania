@@ -1,0 +1,57 @@
+namespace transilvania
+
+/// Whether every reason is exactly what XGBoost gives, and the reasons add up to the margin.
+priv fn explains(name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Refused, Width, NoReasons } {
+    let forest = load_xgboost(std.sys.Fs.read("fixtures/$name.json")?)?
+    let cases = std.json.decode<Cases>(std.sys.Fs.read_text("fixtures/$name.cases.json")?)?
+    let .Some(why) = cases.why else { return false }
+    if why.len() < 200 { return false }
+    for i in 0..why.len() {
+        let row = row_of(cases.rows[i])
+        let got = forest.explain(row)?
+        let sum = got.base
+        for c in 0..forest.width() {
+            if got.columns[c] != why[i][c] { return false }
+            sum += got.columns[c]
+        }
+        if got.base != why[i][forest.width()] { return false }
+        let margin = forest.margin(row)?
+        if !(std.f32.abs(sum - margin) <= 0.00001 * (std.f32.abs(margin) + std.f32.abs(got.base))) { return false }
+    }
+    true
+}
+
+test "reasons are exactly XGBoost's approximate contributions" {
+    provide { std.sys.SystemFs } { assert explains("load")? }
+}
+
+test "reasons for uneven trees and single leaves are exactly XGBoost's" {
+    provide { std.sys.SystemFs } { assert explains("pruned")? }
+}
+
+test "reasons for a probability are exactly XGBoost's" {
+    provide { std.sys.SystemFs } { assert explains("peak")? }
+}
+
+test "reasons small enough to check by hand" {
+    // Three rows went left to 10 and one went right to 20, so the model expects 12.5, plus 1.
+    let f = load_xgboost(with("", ""))?
+    assert f.explain([0.0, 1.0])? == Reasons { base: 13.5, columns: [0.0, -2.5] }
+    assert f.explain([0.0, 9.0])? == Reasons { base: 13.5, columns: [0.0, 7.5] }
+}
+
+priv fn has_reasons(f: Forest) -> bool fails { Width } {
+    f.explain([0.0, 1.0]) catch {
+        NoReasons { .. } => return false
+        _ => ?
+    }
+    true
+}
+
+test "without weights there are no reasons, but still a forecast" {
+    let f = load_xgboost(with("\"sum_hessian\":[4,3,1]", "\"sum_hessian\":[0,0,0]"))?
+    assert f.predict([0.0, 1.0])? == 11.0
+    assert !has_reasons(f)?
+    assert !has_reasons(load_lightgbm(lgb("", ""))?)?
+    assert (try load_xgboost(with("\"sum_hessian\":[4,3,1]", "\"sum_hessian\":[4]"))) is .Err(.Broken(0))
+}

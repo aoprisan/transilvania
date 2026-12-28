@@ -1,6 +1,6 @@
 namespace transilvania
 
-@derive(std.Json) struct Cases { rows: Vec<Vec<Option<f32>>>, want: Vec<f32> }
+@derive(std.Json) struct Cases { rows: Vec<Vec<Option<f32>>>, want: Vec<f32>, why: Option<Vec<Vec<f32>>> }
 
 priv fn row_of(cells: [Option<f32>]) -> Vec<f32> {
     let row: Vec<f32> = []
@@ -55,7 +55,7 @@ test "a dropout model is refused although it calls itself gbtree" {
 
 /// One split on column 1 of 2: below 5 gives 10, otherwise 20. A missing value goes right.
 priv fn small() -> str {
-    r#"{"learner":{"feature_names":["a","b"],"gradient_booster":{"model":{"trees":[{"left_children":[1,-1,-1],"right_children":[2,-1,-1],"split_indices":[1,0,0],"split_conditions":[5,10,20],"default_left":[0,0,0],"split_type":[0,0,0]}]},"name":"gbtree"},"learner_model_param":{"base_score":"[1E0]","num_class":"0","num_feature":"2","num_target":"1"},"objective":{"name":"reg:squarederror"}}}"#
+    r#"{"learner":{"feature_names":["a","b"],"gradient_booster":{"model":{"trees":[{"left_children":[1,-1,-1],"right_children":[2,-1,-1],"split_indices":[1,0,0],"split_conditions":[5,10,20],"default_left":[0,0,0],"split_type":[0,0,0],"sum_hessian":[4,3,1]}]},"name":"gbtree"},"learner_model_param":{"base_score":"[1E0]","num_class":"0","num_feature":"2","num_target":"1"},"objective":{"name":"reg:squarederror"}}}"#
 }
 
 priv fn with(old: str, new: str) -> Vec<u8> { std.bytes.of_str(std.text.replace(small(), old, new)) }
@@ -105,6 +105,8 @@ test "damaged files never trap, and what loads can be used" {
             .Ok(f) => {
                 if f.width() > 1000 { return true }
                 let row: Vec<f32> = Vec.filled(f.width(), std.f32.NAN)
+                // Weights can be nonsense, so there may be no reasons. Asking must not trap.
+                let _: Option<Reasons> = try f.explain(row)
                 (try f.predict(row)).is_ok()
             }
         }

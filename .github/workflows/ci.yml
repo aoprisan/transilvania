@@ -21,3 +21,4 @@ jobs:
       - run: blood check
       - run: blood test --slowest 5
       - run: blood run transilvania_examples.tomorrow.main
+      - run: blood run transilvania_examples.why.main

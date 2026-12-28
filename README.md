@@ -39,6 +39,15 @@ There are two ways to get one:
 - **One XGBoost model** with `reg:quantileerror` and three rising values for `quantile_alpha`, such as `[0.1, 0.5, 0.9]`. XGBoost 3.5 sorts the three answers for a row, and so does this. Such a band never crosses.
 - **Three models**, one for each quantile, from either library: `transilvania.band_of(low, mid, high)`. They were trained on their own and can contradict each other. For such a row `predict` fails with `Crossed`, which holds the three values.
 
+### Why this number?
+
+```blood
+let why = forest.explain(row)?
+// why.base, and why.columns: how much each column moved the forecast
+```
+
+`just why` shows it. The numbers are the same, to the last bit, as XGBoost's `pred_contribs=True, approx_contribs=True`. This is the simple method and not SHAP: it favours splits near the leaves. It explains the sum before it becomes a probability or a count. LightGBM has no such method to compare with, so for its models `explain` fails with `NoReasons`.
+
 ## How exact is it?
 
 The tests compare 250 rows per model with what XGBoost 3.5.0 itself says, missing values included. For LightGBM 4.7.0 there are also rows that hit every threshold exactly.

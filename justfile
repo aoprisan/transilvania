@@ -23,6 +23,10 @@ lint:
 demo:
     blood run transilvania_examples.tomorrow.main
 
+# Why the forecast for one evening is what it is
+why:
+    blood run transilvania_examples.why.main
+
 # Nanoseconds for one forecast
 speed:
     blood run --release transilvania_examples.speed.main

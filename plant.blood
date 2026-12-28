@@ -1,12 +1,13 @@
 namespace transilvania
 
-/// A node as a file describes it, whatever the format. A leaf keeps its value in `split`.
+/// A node as a file describes it, whatever the format. A leaf keeps its value in `split`. `weight` is
+/// how much training data came here; it is 0 where that is not used.
 @derive(Copy)
-priv struct Raw { split: f64, leaf: bool, feature: u32, left: u64, right: u64, missing_left: bool, zero_missing: bool }
+priv struct Raw { split: f64, leaf: bool, feature: u32, left: u64, right: u64, missing_left: bool, zero_missing: bool, weight: f32 }
 
 /// Copies one tree, root first. Visits each node at most once, so a loop in the file cannot
-/// become a loop in a walk. Nodes that nobody can reach are left out.
-priv fn plant(mut nodes: Vec<Node>, raw: [Raw], tree: u64, width: u64) -> u32 fails { Refused } {
+/// become a loop in a walk. Nodes that nobody can reach are left out. `weights` grows with `nodes`.
+priv fn plant(mut nodes: Vec<Node>, mut weights: Vec<f32>, raw: [Raw], tree: u64, width: u64) -> u32 fails { Refused } {
     let n = raw.len()
     if n == 0 || nodes.len() + n >= LEAF.to_u64() { fail .Broken(tree) }
     let empty = Node { split: 0.0, feature: LEAF, left: 0, right: 0, missing_left: false, zero_missing: false }
@@ -16,6 +17,7 @@ priv fn plant(mut nodes: Vec<Node>, raw: [Raw], tree: u64, width: u64) -> u32 fa
     let todo: Vec<(u64, u64)> = [(0, nodes.len())]
     seen[0] = true
     nodes.push(empty)
+    weights.push(raw[0].weight)
     loop {
         let (from, to) = todo.pop() ?? { break }
         let r = raw[from]
@@ -31,6 +33,8 @@ priv fn plant(mut nodes: Vec<Node>, raw: [Raw], tree: u64, width: u64) -> u32 fa
         let at = nodes.len()
         nodes.push(empty)
         nodes.push(empty)
+        weights.push(raw[r.left].weight)
+        weights.push(raw[r.right].weight)
         nodes[to] = Node {
             split: r.split, feature: r.feature, left: at.to_u32(), right: (at + 1).to_u32()
             missing_left: r.missing_left, zero_missing: r.zero_missing

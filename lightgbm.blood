@@ -131,11 +131,11 @@ priv fn lightgbm_raw(s: Section, tree: u64) -> Vec<Raw> fails { Refused } {
             left: place(lefts[i], splits), right: place(rights[i], splits)
             // Without a rule for missing values LightGBM takes NaN for 0.
             missing_left: if missing == 0 { 0.0 <= t } else { default_left }
-            zero_missing: missing == 1
+            zero_missing: missing == 1, weight: 0.0
         })
     }
     for v in values {
-        raw.push(Raw { split: v, leaf: true, feature: 0, left: 0, right: 0, missing_left: false, zero_missing: false })
+        raw.push(Raw { split: v, leaf: true, feature: 0, left: 0, right: 0, missing_left: false, zero_missing: false, weight: 0.0 })
     }
     raw
 }
@@ -166,6 +166,7 @@ pub fn load_lightgbm(raw: [u8]) -> Forest fails { Refused } {
     let trees = text_of(head, "tree_sizes")?.split(" ").len()
 
     let nodes: Vec<Node> = []
+    let weights: Vec<f32> = []
     let roots: Vec<u32> = []
     let at = head.next
     loop {
@@ -174,11 +175,11 @@ pub fn load_lightgbm(raw: [u8]) -> Forest fails { Refused } {
         let number = roots.len()
         if at >= lines.len() || lines[at] != "Tree=$number" { fail .Text { line: at + 1, expected: "Tree=$number" } }
         let s = section(lines, at, TREE)?
-        roots.push(plant(mut nodes, lightgbm_raw(s, number)?, number, width)?)
+        roots.push(plant(mut nodes, mut weights, lightgbm_raw(s, number)?, number, width)?)
         at = s.next
     }
     // A forest without trees has an empty list of sizes, and nothing to say.
     if roots.len() == 0 || roots.len() != trees { fail .Number("tree_sizes") }
     let over = if head.fields.contains("average_output") { roots.len().to_f64() } else { 1.0 }
-    Forest { nodes, roots, base: 0.0, over, link, single: false, width, names }
+    Forest { nodes, roots, base: 0.0, over, link, single: false, width, names, means: [] }
 }

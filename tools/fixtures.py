@@ -24,23 +24,28 @@ def data(seed, n):
     return x, load
 
 
-def save(name, params, label, rounds=40):
+def save(name, params, label, rounds=40, why=False):
     x, load = data(1, 4000)
     test, _ = data(2, 250)
     m = xgb.train({"max_depth": 4, "eta": 0.2, "seed": 0, **params},
                   xgb.DMatrix(x, label(load), feature_names=NAMES), rounds)
     m.save_model(OUT / f"{name}.json")
-    want = m.predict(xgb.DMatrix(test, feature_names=NAMES))
+    ask = xgb.DMatrix(test, feature_names=NAMES)
+    want = m.predict(ask)
     rows = [[None if np.isnan(v) else float(v) for v in r] for r in test]
-    (OUT / f"{name}.cases.json").write_text(json.dumps({"rows": rows, "want": [float(v) for v in want]}))
+    cases = {"rows": rows, "want": [float(v) for v in want]}
+    if why:
+        # One number for each column, then the base.
+        cases["why"] = m.predict(ask, pred_contribs=True, approx_contribs=True).astype("f8").tolist()
+    (OUT / f"{name}.cases.json").write_text(json.dumps(cases))
 
 
 OUT.mkdir(exist_ok=True)
-save("load", {"objective": "reg:squarederror"}, lambda y: y)
-save("peak", {"objective": "binary:logistic"}, lambda y: (y > 340).astype("f4"))
+save("load", {"objective": "reg:squarederror"}, lambda y: y, why=True)
+save("peak", {"objective": "binary:logistic"}, lambda y: (y > 340).astype("f4"), why=True)
 save("calls", {"objective": "count:poisson"}, lambda y: np.round(y / 40).astype("f4"))
 # A high gamma gives uneven trees, some of them a single leaf.
-save("pruned", {"objective": "reg:squarederror", "gamma": 2000, "max_depth": 6}, lambda y: y)
+save("pruned", {"objective": "reg:squarederror", "gamma": 2000, "max_depth": 6}, lambda y: y, why=True)
 # XGBoost 3.5 saves dropout models under the name "gbtree" too. Only `weight_drop` tells them apart.
 save("dart", {"objective": "reg:squarederror", "rate_drop": 0.3}, lambda y: y, 10)
 # A base score outside [1e-6, 1 - 1e-6] is clamped before it becomes a margin.

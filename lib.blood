@@ -35,6 +35,9 @@ pub struct Forest {
     priv single: bool,
     priv width: u64,
     priv names: Vec<str>,
+    /// What the model expects at each node before it looks further: the mean of the leaves below,
+    /// weighted as in training. Only [[Forest.explain]] needs it. Empty for LightGBM.
+    priv means: Vec<f32>,
 }
 
 /// A row with the wrong number of values.
@@ -64,6 +67,12 @@ pub fn Forest.trees(f: Forest) -> u64 { f.roots.len() }
 /// The names of the columns in order. Empty if the model was trained without names.
 pub fn Forest.names(f: Forest) -> [str] { f.names.view_of() }
 
+@inline
+priv fn goes_left(n: Node, x: f64) -> bool {
+    let missing = std.f64.is_nan(x) || n.zero_missing && x >= -NEAR_ZERO && x <= NEAR_ZERO
+    if missing { n.missing_left } else { !(x >= n.split) }
+}
+
 /// Goes from one root to a leaf.
 priv fn walk<T: Cell>(nodes: [Node], root: u32, row: [T], single: bool) -> f64 {
     let at = root.to_u64()
@@ -71,9 +80,7 @@ priv fn walk<T: Cell>(nodes: [Node], root: u32, row: [T], single: bool) -> f64 {
         let n = nodes[at]
         if n.feature == LEAF { break n.split }
         let x = if single { T.rounded(row[n.feature.to_u64()]) } else { T.wide(row[n.feature.to_u64()]) }
-        let missing = std.f64.is_nan(x) || n.zero_missing && x >= -NEAR_ZERO && x <= NEAR_ZERO
-        let left = if missing { n.missing_left } else { !(x >= n.split) }
-        at = (if left { n.left } else { n.right }).to_u64()
+        at = (if goes_left(n, x) { n.left } else { n.right }).to_u64()
     }
 }
 

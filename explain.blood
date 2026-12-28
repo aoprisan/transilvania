@@ -1,0 +1,67 @@
+namespace transilvania
+
+/// Why a row got its forecast. `base` and all of `columns` add up to [[Forest.margin]], apart from
+/// rounding.
+@derive(Eq, Show)
+pub struct Reasons {
+    /// What the model says if it knows nothing about the row.
+    pub base: f32
+    /// How much each column moved the sum, in the order of [[Forest.names]].
+    pub columns: Vec<f32>
+}
+
+/// There is no explanation: the model is from LightGBM, or its file has no usable weights.
+@derive(Copy, Eq, Show)
+pub struct NoReasons {}
+
+/// The mean of the leaves below each node, as XGBoost's `FillNodeMeanValues` calculates it.
+/// Children come after their parent, so this goes backwards.
+priv fn means_of(nodes: [Node], weights: [f32]) -> Vec<f32> {
+    let means: Vec<f32> = Vec.filled(nodes.len(), 0.0)
+    for back in 0..nodes.len() {
+        let i = nodes.len() - 1 - back
+        let n = nodes[i]
+        means[i] = if n.feature == LEAF { n.split.to_f32() } else {
+            let (l, r) = (n.left.to_u64(), n.right.to_u64())
+            (means[l] * weights[l] + means[r] * weights[r]) / weights[i]
+        }
+    }
+    means
+}
+
+/// How much each column moved the forecast for this row. On the way to a leaf, every split changes what
+/// the model expects; the column of that split gets the difference.
+///
+/// This is quick and simple, and the same as XGBoost's `pred_contribs=True, approx_contribs=True`. It
+/// is not SHAP: a split near the root gets less than its due if it only matters further down.
+///
+/// It explains the margin. For a probability or a count, that is the number before the link.
+pub fn Forest.explain(f: Forest, row: [f32]) -> Reasons fails { Width, NoReasons } {
+    if row.len() != f.width { fail Width { want: f.width, got: row.len() } }
+    if f.means.len() != f.nodes.len() { fail NoReasons {} }
+    let base: f32 = 0.0
+    let columns: Vec<f32> = Vec.filled(f.width, 0.0)
+    // XGBoost adds up one tree at a time, and that decides the last bits.
+    let tree: Vec<f32> = Vec.filled(f.width, 0.0)
+    for root in f.roots {
+        let at = root.to_u64()
+        base += f.means[at]
+        loop {
+            let n = f.nodes[at]
+            if n.feature == LEAF { break }
+            let column = n.feature.to_u64()
+            let next = (if goes_left(n, row[column].to_f64()) { n.left } else { n.right }).to_u64()
+            tree[column] += f.means[next] - f.means[at]
+            at = next
+        }
+        for i in 0..columns.len() {
+            columns[i] += tree[i]
+            tree[i] = 0.0
+        }
+    }
+    base += f.base.to_f32()
+    let sum = base
+    for c in columns { sum += c }
+    if !std.f32.is_finite(sum) { fail NoReasons {} }
+    Reasons { base, columns }
+}

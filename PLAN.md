@@ -20,7 +20,7 @@ A band instead of one number: P10, P50 and P90, from three models or from one `r
 
 Open: three separate models can cross. For now `predict` fails with `Crossed` and the three values, because no forecast is better than a wrong one. The alternative is to sort them, as XGBoost does within one model.
 
-## M4. Why this number?
+## M4. Why this number? (done, for XGBoost)
 
 `explain(row)`: how much each column moved the forecast. Start with XGBoost's `pred_contribs` and `approx_contribs=True`, which is simple, and compare with it. Exact SHAP only if I ask for it.
 

@@ -1,0 +1,28 @@
+/// Why the forecast for a cold Monday evening is what it is.
+namespace transilvania_examples.why
+
+@derive(Eq, Show) priv struct Fault { msg: str }
+
+priv fn run(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Fault } {
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Fault { msg: "$path: ${kind.message()}" } }
+    let forest = transilvania.load_xgboost(raw) catch { e => fail Fault { msg: "$path: $e" } }
+    let row: Vec<f32> = [18.0, 0.0, -10.0, std.f32.NAN]
+    let why = forest.explain(row) catch {
+        transilvania.Width { want, got } => fail Fault { msg: "the model wants $want values, not $got" }
+        transilvania.NoReasons { .. } => fail Fault { msg: "$path: no weights in the file" }
+    }
+    let mw = forest.margin(row) catch { transilvania.Width { want, got } => fail Fault { msg: "the model wants $want values, not $got" } }
+    let out = "without knowing anything  ${why.base.to_i32()} MW\n"
+    for i in 0..row.len() {
+        let value = if std.f32.is_nan(row[i]) { "missing" } else { "${row[i]}" }
+        out.push("${forest.names()[i]} = $value  ${why.columns[i].to_i32()} MW\n")
+    }
+    out.push("forecast  ${mw.to_i32()} MW\n")
+    std.sys.Stdio.write_out(std.bytes.of_str(out)) catch { std.sys.IoError { .. } => fail Fault { msg: "writing output" } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run("fixtures/load.json")?; 0 } catch { Fault { msg } => { std.sys.Stdio.eprintln("error: $msg"); 1 } }
+    }
+}

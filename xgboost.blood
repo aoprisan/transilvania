@@ -26,6 +26,7 @@ namespace transilvania
     split_conditions: Vec<f32>
     default_left: Vec<u8>
     split_type: Vec<u8>
+    sum_hessian: Vec<f32>
     tree_param: Option<TreeParam>
 }
 @derive(std.Json) priv struct TreeParam { size_leaf_vector: Option<str> }
@@ -76,7 +77,7 @@ priv fn base_of(score: f32, link: Link) -> f32 fails { Refused } {
 priv fn raw_of(t: Tree, tree: u64) -> Vec<Raw> fails { Refused } {
     let n = t.left_children.len()
     let same = t.right_children.len() == n && t.split_indices.len() == n && t.split_conditions.len() == n
-        && t.default_left.len() == n && t.split_type.len() == n
+        && t.default_left.len() == n && t.split_type.len() == n && t.sum_hessian.len() == n
     // A leaf with a value for each output.
     if t.tree_param is .Some(p) && p.size_leaf_vector is .Some(k) && k != "0" && k != "1" { fail .Outputs }
     if !same { fail .Broken(tree) }
@@ -91,7 +92,7 @@ priv fn raw_of(t: Tree, tree: u64) -> Vec<Raw> fails { Refused } {
         if std.f64.is_nan(split) { fail .Broken(tree) }
         raw.push(Raw {
             split, leaf, feature: t.split_indices[i], left: l.to_u64(), right: r.to_u64()
-            missing_left: t.default_left[i] != 0, zero_missing: false
+            missing_left: t.default_left[i] != 0, zero_missing: false, weight: t.sum_hessian[i]
         })
     }
     raw
@@ -127,12 +128,14 @@ priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
     let forests: Vec<Forest> = []
     for output in 0..outputs {
         let nodes: Vec<Node> = []
+        let weights: Vec<f32> = []
         let roots: Vec<u32> = []
         for i in 0..model.trees.len() {
-            if owner[i] == output { roots.push(plant(mut nodes, raw_of(model.trees[i], i)?, i, width)?) }
+            if owner[i] == output { roots.push(plant(mut nodes, mut weights, raw_of(model.trees[i], i)?, i, width)?) }
         }
+        let means = means_of(nodes.view_of(), weights.view_of())
         forests.push(Forest {
-            nodes, roots, base: base_of(scores[output], link)?.to_f64(), over: 1.0, link, single: true, width
+            nodes, means, roots, base: base_of(scores[output], link)?.to_f64(), over: 1.0, link, single: true, width
             names: names.clone()
         })
     }
