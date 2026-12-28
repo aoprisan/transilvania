@@ -39,6 +39,20 @@ test "counts agree to float rounding" {
     provide { std.sys.SystemFs } { assert worst("calls")? <= 0.000001 }
 }
 
+test "a base score near zero is clamped as XGBoost does" {
+    provide { std.sys.SystemFs } { assert worst("rare")? <= 0.000001 }
+}
+
+test "a probability never reaches zero, as in XGBoost" {
+    provide { std.sys.SystemFs } { assert worst("sure")? <= 0.000001 }
+}
+
+test "a dropout model is refused although it calls itself gbtree" {
+    provide { std.sys.SystemFs } {
+        assert (try load_xgboost(std.sys.Fs.read("fixtures/dart.json")?)) is .Err(.Booster("dart"))
+    }
+}
+
 /// One split on column 1 of 2: below 5 gives 10, otherwise 20. A missing value goes right.
 priv fn small() -> str {
     r#"{"learner":{"feature_names":["a","b"],"gradient_booster":{"model":{"trees":[{"left_children":[1,-1,-1],"right_children":[2,-1,-1],"split_indices":[1,0,0],"split_conditions":[5,10,20],"default_left":[0,0,0],"split_type":[0,0,0]}]},"name":"gbtree"},"learner_model_param":{"base_score":"[1E0]","num_class":"0","num_feature":"2","num_target":"1"},"objective":{"name":"reg:squarederror"}}}"#
@@ -69,6 +83,8 @@ test "a broken tree is refused" {
     assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[0"))) is .Err(.Broken(0))
     assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[9"))) is .Err(.Broken(0))
     assert (try load_xgboost(with("\"left_children\":[1", "\"left_children\":[2"))) is .Err(.Broken(0))
+    // XGBoost never reads this list for a full row: it goes to the left child or the one after it.
+    assert (try load_xgboost(with("\"left_children\":[1,-1,-1],\"right_children\":[2", "\"left_children\":[2,-1,-1],\"right_children\":[1"))) is .Err(.Broken(0))
     assert (try load_xgboost(with("\"split_indices\":[1", "\"split_indices\":[7"))) is .Err(.Broken(0))
     assert (try load_xgboost(with("[5,10,20]", "[5,10]"))) is .Err(.Broken(0))
     assert (try load_xgboost(with("[1E0]", "soon"))) is .Err(.Number(_))

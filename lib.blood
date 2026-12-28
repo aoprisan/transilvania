@@ -63,7 +63,8 @@ pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } {
     let sum = f.margin(row)?
     match f.link {
         .Identity => sum
-        .Logistic => 1.0 / (std.f32.exp(-sum) + 1.0)
+        // The limit is XGBoost's: beyond it the exponential is infinite.
+        .Logistic => 1.0 / (std.f32.exp(std.f32.min(-sum, 88.7)) + 1.0)
         .Exp => std.f32.exp(sum)
     }
 }

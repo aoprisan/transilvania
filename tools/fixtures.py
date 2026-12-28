@@ -39,4 +39,10 @@ save("peak", {"objective": "binary:logistic"}, lambda y: (y > 340).astype("f4"))
 save("calls", {"objective": "count:poisson"}, lambda y: np.round(y / 40).astype("f4"))
 # A high gamma gives uneven trees, some of them a single leaf.
 save("pruned", {"objective": "reg:squarederror", "gamma": 2000, "max_depth": 6}, lambda y: y)
+# XGBoost 3.5 saves dropout models under the name "gbtree" too. Only `weight_drop` tells them apart.
+save("dart", {"objective": "reg:squarederror", "rate_drop": 0.3}, lambda y: y, 10)
+# A base score outside [1e-6, 1 - 1e-6] is clamped before it becomes a margin.
+save("rare", {"objective": "binary:logistic", "base_score": 1e-9, "max_delta_step": 1}, lambda y: (y > 340).astype("f4"), 5)
+# Margins far below -88.7, where the exponential of an `f32` overflows and XGBoost stops short of 0.
+save("sure", {"objective": "binary:logistic", "eta": 100}, lambda y: (y > 340).astype("f4"), 2)
 print("xgboost", xgb.__version__, *(f"{p.name}:{p.stat().st_size}" for p in sorted(OUT.iterdir())))

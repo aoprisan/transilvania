@@ -5,7 +5,7 @@ namespace transilvania
 pub enum Refused {
     /// Not the JSON that XGBoost writes. `.ubj` files are not JSON.
     Json { at: u64, expected: str }
-    /// `dart` and `gblinear` are not supported.
+    /// `dart` and `gblinear` are not supported. Nor is any model trained with dropout.
     Booster { name: str }
     Objective { name: str }
     /// Several outputs per row: classes, targets or quantiles.
@@ -28,7 +28,11 @@ pub enum Refused {
 @derive(std.Json) priv struct Body { learner: BodyLearner }
 @derive(std.Json) priv struct BodyLearner { gradient_booster: Booster }
 @derive(std.Json) priv struct Booster { model: Model }
-@derive(std.Json) priv struct Model { trees: Vec<Tree> }
+@derive(std.Json) priv struct Model {
+    trees: Vec<Tree>
+    /// Only a dropout model has it. XGBoost 3.5 calls those `gbtree` as well.
+    weight_drop: Option<Vec<f32>>
+}
 @derive(std.Json) priv struct Tree {
     left_children: Vec<i32>
     right_children: Vec<i32>
@@ -59,7 +63,12 @@ priv fn base_of(text: str, link: Link) -> f32 fails { Refused } {
     let score = std.num.parse_f32(inner) catch { _ => fail .Number("base_score") }
     let base = match link {
         .Identity => score
-        .Logistic => -std.f32.ln(1.0 / score - 1.0)
+        .Logistic => {
+            if !(score >= 0.0 && score <= 1.0) { fail .Number("base_score") }
+            // XGBoost keeps the score this far from 0 and 1.
+            let eps: f32 = 0.000001
+            -std.f32.ln(1.0 / std.f32.clamp(score, eps, 1.0 - eps) - 1.0)
+        }
         .Exp => std.f32.ln(score)
     }
     // NaN and infinity fail this too.
@@ -68,7 +77,8 @@ priv fn base_of(text: str, link: Link) -> f32 fails { Refused } {
 }
 
 /// Copies one tree, root first. Visits each node at most once, so a loop in the file cannot
-/// become a loop in a walk. Nodes that nobody can reach are left out.
+/// become a loop in a walk. Nodes that nobody can reach are left out. The right child must follow
+/// the left one: XGBoost assumes it and does not look at `right_children` for a full row.
 priv fn plant(mut nodes: Vec<Node>, t: Tree, tree: u64, width: u64) -> u32 fails { Refused } {
     let n = t.left_children.len()
     let same = t.right_children.len() == n && t.split_indices.len() == n && t.split_conditions.len() == n
@@ -94,7 +104,7 @@ priv fn plant(mut nodes: Vec<Node>, t: Tree, tree: u64, width: u64) -> u32 fails
         let (l, r) = (l.to_u64(), r.to_u64())
         let feature = t.split_indices[from]
         if t.split_type[from] != 0 { fail .Categorical(tree) }
-        if l >= n || r >= n || l == r || seen[l] || seen[r] || feature.to_u64() >= width { fail .Broken(tree) }
+        if l >= n || r >= n || r != l + 1 || seen[l] || seen[r] || feature.to_u64() >= width { fail .Broken(tree) }
         seen[l] = true
         seen[r] = true
         let at = nodes.len()
@@ -121,6 +131,7 @@ pub fn load_xgboost(raw: [u8]) -> Forest fails { Refused } {
     let width = std.num.parse_u64(p.num_feature) catch { _ => fail .Number("num_feature") }
     let base = base_of(p.base_score, link)?
     let body = read<Body>(raw)?
+    if body.learner.gradient_booster.model.weight_drop is .Some(_) { fail .Booster("dart") }
     let nodes: Vec<Node> = []
     let roots: Vec<u32> = []
     for t in body.learner.gradient_booster.model.trees { roots.push(plant(mut nodes, t, roots.len(), width)?) }
