@@ -29,6 +29,13 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - **A model file is untrusted input.** Loading may fail but never trap, and a loaded forest always finishes its walk: `plant` visits every node at most once.
 - `x >= split` goes right. NaN goes where the model says. A `split` of NaN sends every number left.
 
+## Categories
+
+- `Forest.sets` holds the sets, and `split` of such a node says where its set starts. In the set goes right, as in XGBoost. LightGBM sends it left, so `lightgbm_raw` swaps the children.
+- XGBoost knows no category below 0. LightGBM cuts off the fraction first, so -0.5 is 0.
+- A row holds the number of a category. A file whose categories are numbers other than their own numbers is refused with `Codes`.
+- `single` and `mixed` are known when the walk is compiled, so a forest without categories runs without the code for them.
+
 ## `f32` and `f64` in one `Forest`
 
 - `Node.split` and `Forest.base` are `f64`. An `f32` fits into it unchanged, so XGBoost loses nothing.

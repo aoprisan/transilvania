@@ -16,8 +16,12 @@ pub enum Refused {
     Objective { name: str }
     /// Several outputs per row: classes, targets or quantiles.
     Outputs
-    /// A split on categories in this tree.
+    /// A split on categories in this tree makes no sense, or the sets of all trees need too much memory.
     Categorical { tree: u64 }
+    /// The categories of a column are numbers, but the model has other numbers for them: with the
+    /// categories 1, 2 and 3 it takes 0 for 1. Train with plain numbers instead of a pandas category, or
+    /// with categories that count from 0.
+    Codes { column: str }
     /// This tree has a linear model in its leaves.
     Linear { tree: u64 }
     /// The nodes of this tree do not form a tree, or ask for a column that does not exist.

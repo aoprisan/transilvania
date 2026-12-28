@@ -43,6 +43,14 @@ Changelog, tag, and a check that `blood pkg add` works from an empty project.
 
 The check passed with a local tag, and from GitHub with a commit in place of the tag and `caps: []`.
 
+## M7. Categories (done, not released)
+
+Splits on categories for XGBoost and LightGBM, `explain` and bands included.
+
+Decided: a model that was trained on a pandas category of numbers is refused if pandas numbered them differently, because hour 7 would be taken for hour 8. Names can be looked up with `categories`.
+
+Tried and dropped: a step without branches for categories. It was slower than the simple one.
+
 ## Later, maybe
 
-Older XGBoost versions, categories, classes, `.ubj`, scikit-learn forests, a build for the browser.
+Older XGBoost versions, classes, `.ubj`, scikit-learn forests, a build for the browser.

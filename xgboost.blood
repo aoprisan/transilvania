@@ -18,7 +18,12 @@ namespace transilvania
     tree_info: Option<Vec<u64>>
     /// Only a dropout model has it. XGBoost 3.5 calls those `gbtree` as well.
     weight_drop: Option<Vec<f32>>
+    cats: Option<Cats>
 }
+/// The categories of a table that the model was trained on.
+@derive(std.Json) priv struct Cats { enc: Vec<Categories> }
+/// Numbers are in `values`. Texts are in `utf8_bytes`, and `offsets` says where each one starts and ends.
+@derive(std.Json) priv struct Categories { values: Option<Vec<f64>>, offsets: Option<Vec<u64>>, utf8_bytes: Option<Vec<u8>> }
 @derive(std.Json) priv struct Tree {
     left_children: Vec<i32>
     right_children: Vec<i32>
@@ -26,6 +31,11 @@ namespace transilvania
     split_conditions: Vec<f32>
     default_left: Vec<u8>
     split_type: Vec<u8>
+    /// The nodes that split on categories, in order, and how many categories each has in `categories`.
+    categories_nodes: Option<Vec<u64>>
+    categories_segments: Option<Vec<u64>>
+    categories_sizes: Option<Vec<u64>>
+    categories: Option<Vec<u32>>
     sum_hessian: Vec<f32>
     tree_param: Option<TreeParam>
 }
@@ -72,27 +82,102 @@ priv fn base_of(score: f32, link: Link) -> f32 fails { Refused } {
     base
 }
 
+/// XGBoost's `OutOfRangeCat`: an `f32` cannot count further than this.
+const CATEGORIES: u32 = 16777216
+
+/// 256 MB. A short file can ask for far more, because one large category needs a large set.
+const MOST_WORDS: u64 = 1 << 26
+
+/// Adds the sets of one tree to `sets`. The result says for each node where its set starts.
+///
+/// XGBoost writes the categories of one node after those of the other, without gaps. Anything else is
+/// refused, so that a short file cannot name the same long list many times.
+priv fn sets_of(t: Tree, mut sets: Vec<u32>, tree: u64) -> Vec<u64> fails { Refused } {
+    let none: Vec<u64> = []
+    let few: Vec<u32> = []
+    let nodes = t.categories_nodes ?? none.clone()
+    let starts = t.categories_segments ?? none.clone()
+    let sizes = t.categories_sizes ?? none
+    let all = t.categories ?? few
+    if starts.len() != nodes.len() || sizes.len() != nodes.len() { fail .Categorical(tree) }
+    let out: Vec<u64> = Vec.filled(t.split_type.len(), 0)
+    let from: u64 = 0
+    let k: u64 = 0
+    for i in 0..t.split_type.len() {
+        if t.split_type[i] == 0 { continue }
+        if t.split_type[i] != 1 || k >= nodes.len() || nodes[k] != i || starts[k] != from { fail .Categorical(tree) }
+        let size = sizes[k]
+        if size == 0 || size > all.len() - from { fail .Categorical(tree) }
+        let most: u32 = 0
+        for c in all[from..from + size] {
+            if c >= CATEGORIES { fail .Categorical(tree) }
+            most = std.num.max(most, c)
+        }
+        let words = (most / 32 + 1).to_u64()
+        if sets.len() + words >= MOST_WORDS { fail .Categorical(tree) }
+        let start = sets.len()
+        out[i] = start
+        sets.push(words.to_u32())
+        for _ in 0..words { sets.push(0) }
+        for c in all[from..from + size] { sets[start + 1 + (c / 32).to_u64()] |= 1u32 << (c % 32) }
+        from += size
+        k += 1
+    }
+    if k != nodes.len() || from != all.len() { fail .Categorical(tree) }
+    out
+}
+
+/// The categories of each column as text.
+///
+/// A row holds the number of a category and not the category. That is easy to get wrong if the
+/// categories are numbers themselves, so then both have to be the same.
+priv fn categories_of(cats: Option<Cats>, names: [str]) -> Vec<Vec<str>> fails { Refused } {
+    let out: Vec<Vec<str>> = []
+    let .Some(all) = cats else { return out }
+    for column in 0..all.enc.len() {
+        let texts: Vec<str> = []
+        let name = if column < names.len() { names[column].clone() } else { "$column" }
+        if all.enc[column].values is .Some(values) {
+            for i in 0..values.len() {
+                if values[i] != i.to_f64() { fail .Codes(name) }
+                texts.push("$i")
+            }
+        } else {
+            let .Some(offsets) = all.enc[column].offsets else { fail .Number("cats") }
+            let .Some(bytes) = all.enc[column].utf8_bytes else { fail .Number("cats") }
+            for i in 1..std.num.max(offsets.len(), 1) {
+                if offsets[i - 1] > offsets[i] || offsets[i] > bytes.len() { fail .Number("cats") }
+                let text = std.text.from_utf8_slice(bytes[offsets[i - 1]..offsets[i]]) catch { std.Malformed { .. } => fail .Number("cats") }
+                texts.push(text.clone())
+            }
+        }
+        out.push(texts)
+    }
+    out
+}
+
 /// The nodes of one tree. The right child must follow the left one: XGBoost assumes it and does not
 /// look at `right_children` for a full row.
-priv fn raw_of(t: Tree, tree: u64) -> Vec<Raw> fails { Refused } {
+priv fn raw_of(t: Tree, mut sets: Vec<u32>, tree: u64) -> Vec<Raw> fails { Refused } {
     let n = t.left_children.len()
     let same = t.right_children.len() == n && t.split_indices.len() == n && t.split_conditions.len() == n
         && t.default_left.len() == n && t.split_type.len() == n && t.sum_hessian.len() == n
     // A leaf with a value for each output.
     if t.tree_param is .Some(p) && p.size_leaf_vector is .Some(k) && k != "0" && k != "1" { fail .Outputs }
     if !same { fail .Broken(tree) }
+    let starts = sets_of(t, mut sets, tree)?
     let raw: Vec<Raw> = Vec.with_capacity(n)
     for i in 0..n {
         let l = t.left_children[i]
         let r = t.right_children[i]
         let leaf = l == -1 && r == -1
         if !leaf && (l < 0 || r < 0 || r.to_i64() != l.to_i64() + 1) { fail .Broken(tree) }
-        if !leaf && t.split_type[i] != 0 { fail .Categorical(tree) }
-        let split = t.split_conditions[i].to_f64()
+        let category = !leaf && t.split_type[i] != 0
+        let split = if category { starts[i].to_f64() } else { t.split_conditions[i].to_f64() }
         if std.f64.is_nan(split) { fail .Broken(tree) }
         raw.push(Raw {
             split, leaf, feature: t.split_indices[i], left: l.to_u64(), right: r.to_u64()
-            missing_left: t.default_left[i] != 0, zero_missing: false, weight: t.sum_hessian[i]
+            missing_left: t.default_left[i] != 0, zero_missing: false, category, weight: t.sum_hessian[i]
         })
     }
     raw
@@ -126,18 +211,20 @@ priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
     for o in owner { if o >= outputs { fail .Outputs } }
 
     let names: Vec<str> = if head.feature_names is .Some(n) { n.clone() } else { [] }
+    let categories = categories_of(model.cats, names)?
     let forests: Vec<Forest> = []
     for output in 0..outputs {
         let nodes: Vec<Node> = []
         let weights: Vec<f32> = []
+        let sets: Vec<u32> = []
         let roots: Vec<u32> = []
         for i in 0..model.trees.len() {
-            if owner[i] == output { roots.push(plant(mut nodes, mut weights, raw_of(model.trees[i], i)?, i, width)?) }
+            if owner[i] == output { roots.push(plant(mut nodes, mut weights, raw_of(model.trees[i], mut sets, i)?, i, width)?) }
         }
         let means = means_of(nodes.view_of(), weights.view_of())
         forests.push(Forest {
-            nodes, means, roots, base: base_of(scores[output], link)?.to_f64(), over: 1.0, link, single: true, width
-            names: names.clone()
+            nodes, means, roots, sets, base: base_of(scores[output], link)?.to_f64(), over: 1.0, link, single: true, width
+            names: names.clone(), categories: categories.clone()
         })
     }
     forests

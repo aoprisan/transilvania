@@ -2,7 +2,10 @@
 
 ## Not released yet
 
-- `just sweep` compares random models with XGBoost and LightGBM, and `just fuzz` loads damaged files. CI runs `fuzz`. The library is unchanged.
+- Splits on categories, for XGBoost and LightGBM. Before, such models were refused.
+- `Forest.categories` and `BandForest.categories` list the categories of a column, if an XGBoost file has them.
+- **Changed:** a model that was trained on a pandas category of numbers is refused with the new `Refused.Codes` if pandas numbered them differently. Version 0.1.0 loaded such a file if no tree split on a category.
+- `just sweep` compares random models with XGBoost and LightGBM, and `just fuzz` loads damaged files. CI runs `fuzz`.
 
 ## 0.1.0 (2026-12-28)
 

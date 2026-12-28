@@ -33,6 +33,14 @@ For LightGBM it is `model.save_model("load.txt")` and `transilvania.load_lightgb
 
 `just demo` prints a load forecast for 24 hours, from a model trained on made-up data.
 
+### Categories
+
+A model can split on categories, such as weekdays or stations. A row holds the **number** of a category, as the model knows it: 0 for the first one, then 1, and so on. A category that the model does not know goes where the library sends it.
+
+If you train on plain numbers, those are the numbers. If you train on a pandas `DataFrame` with category columns, pandas numbers them, by default in the order of the alphabet: `fri` is 0 and `mon` is 1. An XGBoost model remembers that, so `forest.categories(0)` lists the categories of column 0 in their order. A LightGBM file does not say which column a list belongs to; look at its last line, `pandas_categorical`.
+
+This goes wrong most easily when the categories are numbers themselves: if pandas has the hours 1 to 24 as categories, the model has 0 for hour 1. Such a file is refused with `Codes`. Train on plain numbers instead, and name the column in `feature_types` (XGBoost, `"c"`) or `categorical_feature` (LightGBM).
+
 ### A band instead of one number
 
 ```blood
@@ -64,8 +72,10 @@ The tests compare 250 rows per model with what XGBoost 3.5.0 itself says, missin
 | XGBoost | `binary:logistic`, `reg:logistic` | at most one part in a million (`binary` is tested) |
 | XGBoost | `count:poisson`, `reg:gamma`, `reg:tweedie` | at most one part in a million (`poisson` is tested) |
 | LightGBM | `regression`, `regression_l1`, `huber`, `fair`, `quantile`, `mape` | none, to the last bit (`regression` and `quantile` are tested, `regression` also with `reg_sqrt`, `dart` and `rf`) |
-| LightGBM | `binary`, `cross_entropy` | about 2e-15 of the value at most (`binary` is tested) |
+| LightGBM | `binary`, `cross_entropy` | about 4e-15 of the value at most (`binary` is tested) |
 | LightGBM | `poisson`, `gamma`, `tweedie` | at most 1e-15 of the value (`poisson` is tested) |
+
+Splits on categories are tested for both libraries, and are just as exact.
 
 `just sweep` looks further: it trains 2,000 small random models, asks both libraries, and compares every answer, those of `explain` and of the bands included. `just fuzz` damages the model files in `fixtures/` 20,000 times and checks that none of them traps. Both take a number and a seed, such as `just sweep 500 7`.
 
@@ -78,6 +88,8 @@ Nanoseconds per row, one thread, measured on a virtual machine with an Intel Xeo
 | 40 trees, depth 4 | 12,500 | 370 | 290 | 430 |
 | 500 trees, depth 6 | 35,200 | 7,500 | 7,800 | 7,400 |
 | 1,500 trees, depth 8 | 427,000 | 71,700 | 35,500 | 36,300 |
+| 40 trees, 6 of 20 columns are categories | 16,200 | 950 | 1,200 | 1,100 |
+| 500 trees, 6 of 20 columns are categories | 84,800 | 31,900 | 20,800 | 23,100 |
 
 One row at a time, XGBoost spends much of its time on preparing the call. For many rows at once it is quicker on a small forest, and the two are about level on larger ones. These are single runs on a shared machine, and the same measurement moved by up to a quarter between runs. More threads were not tried. `just versus` repeats it, `just speed` measures without XGBoost.
 
@@ -87,7 +99,7 @@ One row at a time, XGBoost spends much of its time on preparing the call. For ma
 
 - **Only XGBoost's JSON and LightGBM's text format `v4`.** Not `.ubj`.
 - **One output per row, or a band of three quantiles.** No classes, no several targets, no trees with several values in a leaf (`multi_output_tree`).
-- **No splits on categories**, no linear trees, no `gblinear`, and no XGBoost model trained with dropout (`dart`, `rate_drop`).
+- **No linear trees**, no `gblinear`, and no XGBoost model trained with dropout (`dart`, `rate_drop`).
 - **Every tree in the file counts.** After early stopping, cut the model first: `model[: model.best_iteration + 1].save_model(..)`. LightGBM's `save_model` does that by itself.
 - **It cannot train.** For that there is [bloodboost](https://github.com/vixhal-baraiya/blood-boost), which has a file format of its own.
 

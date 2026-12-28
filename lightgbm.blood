@@ -103,9 +103,9 @@ priv fn lightgbm_link(objective: str) -> Option<Link> {
 
 /// The nodes of one tree. In the file, splits count from 0 and a leaf `i` is written as `-1 - i`.
 /// Here the leaves come after the splits.
-priv fn lightgbm_raw(s: Section, tree: u64) -> Vec<Raw> fails { Refused } {
+priv fn lightgbm_raw(s: Section, mut sets: Vec<u32>, tree: u64) -> Vec<Raw> fails { Refused } {
     if text_of(s, "is_linear")? != "0" { fail .Linear(tree) }
-    if count_of(s, "num_cat")? != 0 { fail .Categorical(tree) }
+    let starts = lightgbm_sets(s, mut sets, tree)?
     let leaves = count_of(s, "num_leaves")?
     // A line has at least one byte for each number, so this also limits what is allocated.
     if leaves == 0 || leaves > text_of(s, "leaf_value")?.len() { fail .Number("num_leaves") }
@@ -121,23 +121,87 @@ priv fn lightgbm_raw(s: Section, tree: u64) -> Vec<Raw> fails { Refused } {
         let kind = kinds[i]
         // Bit 0: categories. Bit 1: missing goes left. Bits 2 and 3: what counts as missing.
         if kind < 0 || kind >= 12 { fail .Broken(tree) }
-        if kind % 2 == 1 { fail .Categorical(tree) }
+        if features[i] < 0 || features[i] > COLUMN.to_i64() { fail .Broken(tree) }
+        if kind % 2 == 1 {
+            // The threshold is the number of a set. What is in it goes left and everything else right,
+            // missing values too: the other way round than here.
+            let set = thresholds[i]
+            if !(set >= 0.0 && set < starts.len().to_f64()) || set.to_u64().to_f64() != set { fail .Categorical(tree) }
+            raw.push(Raw {
+                split: starts[set.to_u64()].to_f64(), leaf: false, feature: features[i].to_u32()
+                left: place(rights[i], splits), right: place(lefts[i], splits)
+                missing_left: true, zero_missing: false, category: true, weight: 0.0
+            })
+            continue
+        }
         let default_left = kind / 2 % 2 == 1
         let missing = kind / 4
         let t = thresholds[i]
-        if std.f64.is_nan(t) || features[i] < 0 || features[i] > COLUMN.to_i64() { fail .Broken(tree) }
+        if std.f64.is_nan(t) { fail .Broken(tree) }
         raw.push(Raw {
             split: split_of(t), leaf: false, feature: features[i].to_u32()
             left: place(lefts[i], splits), right: place(rights[i], splits)
             // Without a rule for missing values LightGBM takes NaN for 0.
             missing_left: if missing == 0 { 0.0 <= t } else { default_left }
-            zero_missing: missing == 1, weight: 0.0
+            zero_missing: missing == 1, category: false, weight: 0.0
         })
     }
     for v in values {
-        raw.push(Raw { split: v, leaf: true, feature: 0, left: 0, right: 0, missing_left: false, zero_missing: false, weight: 0.0 })
+        raw.push(Raw { split: v, leaf: true, feature: 0, left: 0, right: 0, missing_left: false, zero_missing: false, category: false, weight: 0.0 })
     }
     raw
+}
+
+/// Adds the sets of one tree to `sets`, and says where each one starts. In the file they are words
+/// already: `cat_boundaries` says where the words of each set begin and end in `cat_threshold`.
+priv fn lightgbm_sets(s: Section, mut sets: Vec<u32>, tree: u64) -> Vec<u64> fails { Refused } {
+    let out: Vec<u64> = []
+    let count = count_of(s, "num_cat")?
+    if count == 0 { return out }
+    // This limits what is allocated, as with `num_leaves`.
+    if count >= text_of(s, "cat_boundaries")?.len() { fail .Categorical(tree) }
+    let ends = list_of(s, "cat_boundaries", count + 1, whole)?
+    let last = ends[count]
+    if ends[0] != 0 || last < 0 { fail .Categorical(tree) }
+    let words = list_of(s, "cat_threshold", last.to_u64(), whole)?
+    if sets.len() + count + words.len() >= std.u32.MAX.to_u64() { fail .Categorical(tree) }
+    for i in 0..count {
+        if ends[i] > ends[i + 1] || ends[i + 1] > last { fail .Categorical(tree) }
+        out.push(sets.len())
+        sets.push((ends[i + 1] - ends[i]).to_u32())
+        for w in words[ends[i].to_u64()..ends[i + 1].to_u64()] {
+            if w < 0 || w > std.u32.MAX.to_i64() { fail .Categorical(tree) }
+            sets.push(w.to_u32())
+        }
+    }
+    out
+}
+
+/// The line that LightGBM's Python package adds for a model that was trained on a pandas `DataFrame`: a
+/// list for each column with categories, but not which column that is.
+const PANDAS: str = "pandas_categorical:"
+
+/// As with XGBoost, categories that are numbers must be the same as their own numbers in the model.
+priv fn check_pandas(lines: [str], at: u64) fails { Refused } {
+    for i in at..lines.len() {
+        let line: view str = lines[i]
+        let json = line.strip_prefix(PANDAS) catch { std.NotFound { .. } => continue }
+        if json == "null" { continue }
+        let lists = std.json.decode<Vec<Vec<std.json.Value>>>(json) catch {
+            std.json.Bad { .. } => fail .Text { line: i + 1, expected: "lists of categories" }
+        }
+        for k in 0..lists.len() {
+            for c in 0..lists[k].len() {
+                let same = match lists[k][c] {
+                    .Str { .. } => true
+                    .Bool { value } => c == (if value { 1 } else { 0 })
+                    .Number { value } => real(value.text) is .Some(x) && x == c.to_f64()
+                    _ => false
+                }
+                if !same { fail .Codes("$PANDAS list $k") }
+            }
+        }
+    }
 }
 
 /// Where a child is in the list of [[lightgbm_raw]]. Far outside if the file makes no sense.
@@ -167,6 +231,7 @@ pub fn load_lightgbm(raw: [u8]) -> Forest fails { Refused } {
 
     let nodes: Vec<Node> = []
     let weights: Vec<f32> = []
+    let sets: Vec<u32> = []
     let roots: Vec<u32> = []
     let at = head.next
     loop {
@@ -175,11 +240,12 @@ pub fn load_lightgbm(raw: [u8]) -> Forest fails { Refused } {
         let number = roots.len()
         if at >= lines.len() || lines[at] != "Tree=$number" { fail .Text { line: at + 1, expected: "Tree=$number" } }
         let s = section(lines, at, TREE)?
-        roots.push(plant(mut nodes, mut weights, lightgbm_raw(s, number)?, number, width)?)
+        roots.push(plant(mut nodes, mut weights, lightgbm_raw(s, mut sets, number)?, number, width)?)
         at = s.next
     }
+    check_pandas(lines, at)?
     // A forest without trees has an empty list of sizes, and nothing to say.
     if roots.len() == 0 || roots.len() != trees { fail .Number("tree_sizes") }
     let over = if head.fields.contains("average_output") { roots.len().to_f64() } else { 1.0 }
-    Forest { nodes, roots, base: 0.0, over, link, single: false, width, names, means: [] }
+    Forest { nodes, roots, sets, base: 0.0, over, link, single: false, width, names, categories: [], means: [] }
 }

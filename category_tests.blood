@@ -1,0 +1,126 @@
+namespace transilvania
+
+test "XGBoost splits on categories agree exactly" {
+    provide { std.sys.SystemFs } {
+        assert worst("groups")? == 0.0
+        assert worst("single")? == 0.0
+    }
+}
+
+test "reasons for splits on categories are exactly XGBoost's" {
+    provide { std.sys.SystemFs } {
+        assert explains("groups")?
+        assert explains("single")?
+    }
+}
+
+test "many rows at once with categories give exactly the same" {
+    provide { std.sys.SystemFs } {
+        let cases = std.json.decode<WideCases>(std.sys.Fs.read_text("fixtures/groups.cases.json")?)?
+        let rows: Vec<f64> = []
+        for r in cases.rows { for c in r { rows.push(c ?? std.f64.NAN) } }
+        assert same_together(load_xgboost(std.sys.Fs.read("fixtures/groups.json")?)?, rows)?
+        assert same_together(load_lightgbm(std.sys.Fs.read("fixtures/lgb_category.txt")?)?, rows)?
+    }
+}
+
+test "an XGBoost model says which number stands for which category" {
+    provide { std.sys.SystemFs } {
+        let f = load_xgboost(std.sys.Fs.read("fixtures/named.json")?)?
+        assert f.categories(0).len() == 7 && f.categories(0)[0] == "fri" && f.categories(0)[3] == "sün" && f.categories(0)[6] == "wed"
+        assert f.categories(1).len() == 24 && f.categories(1)[23] == "23"
+        assert f.categories(2).is_empty()
+        assert load_xgboost(std.sys.Fs.read("fixtures/groups.json")?)?.categories(0).is_empty()
+        assert load_lightgbm(std.sys.Fs.read("fixtures/lgb_named.txt")?)?.categories(0).is_empty()
+    }
+}
+
+test "numbers as categories that the model counts differently are refused" {
+    provide { std.sys.SystemFs } {
+        assert (try load_xgboost(std.sys.Fs.read("fixtures/shifted.json")?)) is .Err(.Codes("hour"))
+        assert (try load_lightgbm(std.sys.Fs.read("fixtures/lgb_shifted.txt")?)) is .Err(.Codes("pandas_categorical: list 1"))
+    }
+}
+
+/// `small` with a split on the categories 3 and 33: they give 20, everything else 10.
+priv fn small_set(nodes: str, starts: str, sizes: str, all: str) -> Vec<u8> {
+    with("\"split_type\":[0,0,0]", "\"split_type\":[1,0,0],\"categories_nodes\":$nodes,\"categories_segments\":$starts,\"categories_sizes\":$sizes,\"categories\":$all")
+}
+
+test "an XGBoost set small enough to check by hand" {
+    let f = load_xgboost(small_set("[0]", "[0]", "[2]", "[3,33]"))?
+    for x in [3.0f32, 33.0, 3.9, std.f32.NAN] { assert f.predict([0.0, x])? == 21.0 }
+    for x in [0.0f32, 1.0, 2.0, 4.0, 32.0, 34.0, 64.0, 16777216.0, 1.0e30, -0.5, -3.0, std.f32.INFINITY, std.f32.NEG_INFINITY] {
+        assert f.predict([0.0, x])? == 11.0
+    }
+    let last = load_xgboost(small_set("[0]", "[0]", "[1]", "[16777215]"))?
+    assert last.predict([0.0, 16777215.0])? == 21.0
+    assert last.predict([0.0, 16777216.0])? == 11.0
+}
+
+test "damaged XGBoost sets are refused" {
+    // Too large, no categories, too many, too few, a wrong start, no such node, a node that is no such split.
+    assert (try load_xgboost(small_set("[0]", "[0]", "[1]", "[16777216]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0]", "[0]", "[0]", "[]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0]", "[0]", "[3]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0]", "[0]", "[18446744073709551615]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0]", "[0]", "[1]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0]", "[1]", "[1]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[1]", "[0]", "[2]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[0,1]", "[0,1]", "[1,1]", "[3,33]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(small_set("[]", "[]", "[]", "[]"))) is .Err(.Categorical(0))
+    assert (try load_xgboost(with("\"split_type\":[0", "\"split_type\":[2"))) is .Err(.Categorical(0))
+}
+
+test "damaged names of categories are refused" {
+    for bad in ["{\"offsets\":[0,9],\"utf8_bytes\":[97]}", "{\"offsets\":[1,0],\"utf8_bytes\":[97]}", "{\"offsets\":[0,1],\"utf8_bytes\":[200]}", "{\"offsets\":[0]}", "{}"] {
+        assert (try load_xgboost(with("\"model\":{", "\"model\":{\"cats\":{\"enc\":[$bad]},"))) is .Err(.Number("cats"))
+    }
+    let f = load_xgboost(with("\"model\":{", "\"model\":{\"cats\":{\"enc\":[{\"offsets\":[],\"utf8_bytes\":[]}]},"))?
+    assert f.categories(0).is_empty()
+}
+
+/// `small_lgb` with a split on the categories 3 and 33: they give 10, everything else 20.
+priv fn lgb_set(ends: str, words: str, threshold: str) -> Vec<u8> {
+    let sets = std.text.replace(small_lgb(), "num_cat=0", "num_cat=1\ncat_boundaries=$ends\ncat_threshold=$words")
+    std.bytes.of_str(std.text.replace(std.text.replace(sets, "decision_type=8", "decision_type=1"), "threshold=5", "threshold=$threshold"))
+}
+
+test "a LightGBM set small enough to check by hand" {
+    let f = load_lightgbm(lgb_set("0 2", "8 2", "0"))?
+    for x in [3.0f64, 33.0, 33.9] { assert f.predict_f64([0.0, x])? == 10.0 }
+    for x in [0.0f64, 4.0, 32.0, 64.0, 1.0e300, -3.0, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
+        assert f.predict_f64([0.0, x])? == 20.0
+    }
+    // The fraction goes first, so -0.5 is category 0.
+    let zero = load_lightgbm(lgb_set("0 1", "1", "0"))?
+    assert zero.predict_f64([0.0, -0.5])? == 10.0
+    assert zero.predict_f64([0.0, -1.0])? == 20.0
+}
+
+test "damaged LightGBM sets are refused" {
+    assert (try load_lightgbm(lgb_set("0 2", "8 2", "1"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 2", "8 2", "-1"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 2", "8 2", "0.5"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 2", "8 2", "nan"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("1 2", "8 2", "0"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 -2", "8 2", "0"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 2", "8 4294967296", "0"))) is .Err(.Categorical(0))
+    assert (try load_lightgbm(lgb_set("0 2", "8", "0"))) is .Err(.Number("cat_threshold"))
+    assert (try load_lightgbm(lgb_set("0", "8 2", "0"))) is .Err(.Categorical(0))
+}
+
+test "a LightGBM file is checked for categories that are numbers" {
+    pandas("null", true)
+    pandas("[]", true)
+    pandas("[[\"b\", \"a\"], [0, 1.0, 2], [false, true]]", true)
+    pandas("[[1, 2]]", false)
+    pandas("[[true]]", false)
+    pandas("[[null]]", false)
+    assert (try load_lightgbm(lgb("end of trees", "end of trees\n\npandas_categorical:[[1\n"))) is .Err(.Text { .. })
+}
+
+priv fn pandas(lists: str, fine: bool) {
+    let got = try load_lightgbm(lgb("end of trees", "end of trees\n\npandas_categorical:$lists\n"))
+    if fine { assert got is .Ok(_) } else { assert got is .Err(.Codes(_)) }
+}

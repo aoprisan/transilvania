@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trains the small XGBoost and LightGBM models that the tests and the demo use. All data is made up.
 
-    pip install xgboost==3.5.0 lightgbm==4.7.0 numpy && python3 tools/fixtures.py
+    pip install xgboost==3.5.0 lightgbm==4.7.0 numpy pandas && python3 tools/fixtures.py
 """
 import json
 import re
@@ -9,6 +9,7 @@ import pathlib
 
 import lightgbm as lgb
 import numpy as np
+import pandas as pd
 import xgboost as xgb
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "fixtures"
@@ -107,11 +108,8 @@ def gone(x, y):
 
 
 save_lgb("lgb_gone", {"objective": "regression"}, lambda y: y, 5, change=gone)
-# These have to be refused.
+# This has to be refused.
 save_lgb("lgb_linear", {"objective": "regression", "linear_tree": True, "num_leaves": 4}, lambda y: y, 2)
-save_lgb("lgb_category", {"objective": "regression", "num_leaves": 4}, lambda y: y, 2,
-         change=lambda x, y: (np.c_[np.nan_to_num(x[:, 0]).round().clip(0, 23), x[:, 1:]], y),
-         categorical_feature=["hour"])
 
 
 def save_band():
@@ -146,8 +144,58 @@ def save_band():
     (OUT / "lgb_band.cases.json").write_text(json.dumps({"rows": rows, "want": want.tolist()}))
 
 
+# In a row, these are no category: below 0, a fraction, never seen, too large for a set, missing.
+ODD = [-1, -0.5, 0.9, 23.9, 24, 31, 32, 64, 1e9, 16777215, 16777216, 3e9, -3e9, np.nan]
+
+
+def grouped(seed, n):
+    """The hour as a category, and 70 stations, more than fit into one word of a set."""
+    rng = np.random.default_rng(seed)
+    x = np.c_[rng.integers(0, 24, n), rng.integers(0, 70, n), rng.normal(8, 9, n)].astype("f4")
+    y = 300 + 40 * np.isin(x[:, 0], [7, 8, 9, 18, 19]) + 15 * (x[:, 1] % 3) - 3 * x[:, 2] + rng.normal(0, 5, n)
+    x[rng.random(x.shape) < 0.05] = np.nan
+    return x, y
+
+
+def save_categories():
+    names, kinds = ["hour", "station", "temperature"], ["c", "c", "q"]
+    x, y = grouped(6, 4000)
+    test, _ = grouped(7, 250)
+    for i, odd in enumerate(ODD * 2):
+        test[i, i // len(ODD)] = odd
+    rows = [[None if np.isnan(v) else float(v) for v in r] for r in test]
+    table = {"feature_names": names, "feature_types": kinds, "enable_categorical": True}
+
+    # Sets of many categories, and splits on a single one.
+    for name, onehot in (("groups", 1), ("single", 1000)):
+        m = xgb.train({"max_depth": 4, "eta": 0.2, "seed": 0, "max_cat_to_onehot": onehot}, xgb.DMatrix(x, y, **table), 15)
+        m.save_model(OUT / f"{name}.json")
+        ask = xgb.DMatrix(test, **table)
+        why = m.predict(ask, pred_contribs=True, approx_contribs=True).astype("f8").tolist()
+        (OUT / f"{name}.cases.json").write_text(json.dumps({"rows": rows, "want": m.predict(ask).astype("f8").tolist(), "why": why}))
+
+    path = OUT / "lgb_category.txt"
+    lgb.train({"objective": "regression", "num_leaves": 12, "min_data_per_group": 20, "seed": 0, "deterministic": True,
+               "num_threads": 1, "verbose": -1},
+              lgb.Dataset(x.astype("f8"), y, feature_name=names, categorical_feature=["hour", "station"]), 15).save_model(path)
+    want = lgb.Booster(model_file=path).predict(test.astype("f8"))
+    (OUT / "lgb_category.cases.json").write_text(json.dumps({"rows": rows, "want": want.tolist()}))
+
+    # Tables with names for the categories. A model holds their numbers, in the order of the alphabet.
+    days = np.array(["mon", "tue", "wed", "thu", "fri", "sat", "sün"])
+    x, y = data(1, 1000)
+    whole = np.nan_to_num(x[:, :2]).astype(int)
+    named = pd.DataFrame({"weekday": pd.Categorical(days[whole[:, 1]]), "hour": pd.Categorical(whole[:, 0])})
+    shifted = pd.DataFrame({"weekday": named["weekday"], "hour": pd.Categorical(whole[:, 0] + 1)})
+    for name, t in (("named", named), ("shifted", shifted)):
+        xgb.train({"max_depth": 3, "seed": 0}, xgb.DMatrix(t, y, enable_categorical=True), 2).save_model(OUT / f"{name}.json")
+        lgb.train({"objective": "regression", "num_leaves": 4, "seed": 0, "deterministic": True, "num_threads": 1, "verbose": -1},
+                  lgb.Dataset(t, y), 2).save_model(OUT / f"lgb_{name}.txt")
+
+
 save_band()
-for name in ("lgb_linear", "lgb_category", "dart"):
+save_categories()
+for name in ("lgb_linear", "dart"):
     (OUT / f"{name}.cases.json").unlink()
 print("lightgbm", lgb.__version__)
 print("xgboost", xgb.__version__, *(f"{p.name}:{p.stat().st_size}" for p in sorted(OUT.iterdir())))

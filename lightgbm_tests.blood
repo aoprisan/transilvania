@@ -55,10 +55,13 @@ test "LightGBM counts agree to rounding" {
     provide { std.sys.SystemFs } { assert worst_lgb("lgb_poisson")? <= 1.0e-15 }
 }
 
+test "LightGBM splits on categories agree exactly" {
+    provide { std.sys.SystemFs } { assert worst_lgb("lgb_category")? == 0.0 }
+}
+
 test "LightGBM trees that are not supported are refused by name" {
     provide { std.sys.SystemFs } {
         assert (try load_lightgbm(std.sys.Fs.read("fixtures/lgb_linear.txt")?)) is .Err(.Linear(0))
-        assert (try load_lightgbm(std.sys.Fs.read("fixtures/lgb_category.txt")?)) is .Err(.Categorical(_))
     }
 }
 

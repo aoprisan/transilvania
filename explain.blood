@@ -50,7 +50,7 @@ pub fn Forest.explain(f: Forest, row: [f32]) -> Reasons fails { Width, NoReasons
             let n = f.nodes[at]
             if is_leaf(n) { break }
             let column = column_of(n)
-            let next = child(n, row[column].to_f64(), f.single).to_u64()
+            let next = child_of(n, row[column].to_f64(), f.sets.view_of(), f.single).to_u64()
             tree[column] += f.means[next] - f.means[at]
             at = next
         }

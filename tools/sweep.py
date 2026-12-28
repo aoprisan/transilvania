@@ -9,6 +9,7 @@ looks for what they do not think of. If something differs, the files are kept.
 import collections
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,21 @@ def data(rng, n, width):
     return x, np.nansum(np.tanh(x), axis=1) + rng.normal(size=n) * 0.3
 
 
+def with_categories(rng, x, y, rows):
+    """Turns some columns into categories, in half of the models. The rows also get values that are none."""
+    columns = [c for c in range(x.shape[1]) if rng.random() < 0.5] if rng.random() < 0.5 else []
+    for c in columns:
+        many = int(rng.choice([2, 5, 24, 70, 300]))
+        for table in (x, rows):
+            holes = np.isnan(table[:, c])
+            table[:, c] = rng.integers(0, many, len(table))
+            table[holes, c] = np.nan
+        y = y + 3 * rng.normal(size=many)[np.nan_to_num(x[:, c]).astype(int)]
+        for odd in (-0.5, -1, 0.9, many - 0.5, many, 31, 32, 1e9, 16777215, 16777216, 3e9, -3e9, np.nan):
+            rows[rng.integers(ROWS), c] = odd
+    return columns, y
+
+
 def label(rng, objective, y):
     if objective in ("binary:logistic", "reg:logistic", "binary", "cross_entropy"):
         return (y > np.median(y)).astype(float)
@@ -60,6 +76,7 @@ def with_xgboost(rng, stem, seed):
     width = int(rng.integers(1, 12))
     x, y = data(rng, 600, width)
     rows, _ = data(rng, ROWS, width)
+    categories, y = with_categories(rng, x, y, rows)
     objective = str(rng.choice(XGB))
     params = {"objective": objective, "nthread": 1, "tree_method": str(rng.choice(["hist", "exact", "approx"])),
               "max_depth": int(rng.integers(0, 9)), "eta": float(rng.uniform(0.05, 0.9)), "seed": seed,
@@ -67,8 +84,11 @@ def with_xgboost(rng, stem, seed):
     if objective in ("band", "reg:quantileerror"):
         params["objective"] = "reg:quantileerror"
         params["quantile_alpha"] = [0.1, 0.5, 0.9] if objective == "band" else float(rng.uniform(0.05, 0.95))
-    if params["objective"] in ("reg:quantileerror", "reg:absoluteerror") and params["tree_method"] == "exact":
+    if params["tree_method"] == "exact" and (categories or params["objective"] in ("reg:quantileerror", "reg:absoluteerror")):
         params["tree_method"] = "hist"
+    if categories:
+        params["max_cat_to_onehot"] = int(rng.choice([1, 10, 1000]))
+        params["max_cat_threshold"] = int(rng.choice([2, 64]))
     if params["tree_method"] == "exact":
         params["max_depth"] = params["max_depth"] or 6
     else:
@@ -76,14 +96,15 @@ def with_xgboost(rng, stem, seed):
         params["max_leaves"] = int(rng.integers(0, 40))
     if objective == "reg:squarederror" and rng.random() < 0.3:
         params["base_score"] = float(rng.normal() * 100)
-    m = xgb.train(params, xgb.DMatrix(x, label(rng, objective, y)), int(rng.integers(1, 60)))
+    kinds = {"feature_types": ["c" if c in categories else "q" for c in range(width)], "enable_categorical": True}
+    m = xgb.train(params, xgb.DMatrix(x, label(rng, objective, y), **kinds), int(rng.integers(1, 60)))
     path = stem.with_suffix(".json")
     m.save_model(path)
     for tree in json.loads(path.read_text())["learner"]["gradient_booster"]["model"]["trees"]:
-        for column, split, left in zip(tree["split_indices"], tree["split_conditions"], tree["left_children"]):
-            if left >= 0 and rng.random() < 0.3:
+        for column, split, left, kind in zip(tree["split_indices"], tree["split_conditions"], tree["left_children"], tree["split_type"]):
+            if left >= 0 and kind == 0 and rng.random() < 0.3:
                 rows[rng.integers(ROWS), column] = np.float32(split)
-    ask = xgb.DMatrix(rows.astype("f4"))
+    ask = xgb.DMatrix(rows.astype("f4"), **kinds)
     want = m.predict(ask).astype("f8").ravel()
     why = None if objective == "band" else m.predict(ask, pred_contribs=True, approx_contribs=True).astype("f8").ravel()
     return path, objective, rows, want, why
@@ -93,6 +114,7 @@ def with_lightgbm(rng, stem, seed):
     width = int(rng.integers(1, 12))
     x, y = data(rng, 600, width)
     rows, _ = data(rng, ROWS, width)
+    categories, y = with_categories(rng, x, y, rows)
     objective = str(rng.choice(LGB))
     params = {"objective": objective, "boosting": str(rng.choice(["gbdt", "gbdt", "dart", "rf"])),
               "verbose": -1, "num_threads": 1, "seed": seed, "num_leaves": int(rng.integers(2, 64)), "learning_rate": float(rng.uniform(0.05, 0.5)),
@@ -104,21 +126,31 @@ def with_lightgbm(rng, stem, seed):
         params["reg_sqrt"] = bool(rng.random() < 0.3)
     if objective == "binary":
         params["sigmoid"] = float(rng.uniform(0.5, 2))
-    m = lgb.train(params, lgb.Dataset(x, label(rng, objective, y)), int(rng.integers(1, 60)))
+    if categories:
+        params.update(min_data_per_group=int(rng.integers(1, 30)), cat_smooth=float(rng.uniform(0, 10)),
+                      max_cat_to_onehot=int(rng.choice([1, 4, 100])), max_cat_threshold=int(rng.choice([4, 32])))
+    m = lgb.train(params, lgb.Dataset(x, label(rng, objective, y), categorical_feature=categories), int(rng.integers(1, 60)))
     path = stem.with_suffix(".txt")
     m.save_model(path)
-    columns = []
+    columns, limits = [], []
     for line in path.read_text().splitlines():
         key, _, value = line.partition("=")
         if key == "split_feature":
             columns = value.split()
         if key == "threshold":
-            for column, t in zip(columns, map(float, value.split())):
-                if rng.random() < 0.3:  # the threshold, or one of its neighbours
+            limits = [float(t) for t in value.split()]
+        if key == "decision_type":
+            for column, t, kind in zip(columns, limits, value.split()):
+                if int(kind) % 2 == 0 and rng.random() < 0.3:  # the threshold, or one of its neighbours
                     rows[rng.integers(ROWS), int(column)] = np.nextafter(t, rng.choice([-np.inf, t, np.inf]))
     for odd in (np.inf, -np.inf, -0.0, 1e-36, -1e-36, 1.0000001e-35, 1e300):
         rows[rng.integers(ROWS), rng.integers(width)] = odd
     return path, objective, rows, m.predict(rows), None
+
+
+def splits_on_categories(path):
+    text = path.read_text()
+    return bool(re.search(r'"split_type":\[[0,]*1' if path.suffix == ".json" else "\ncat_threshold=", text))
 
 
 def compare(objective, want, why, got):
@@ -159,7 +191,7 @@ def main():
     for i in range(0, len(asked), 500):
         p = subprocess.run([tmp / "answers", *(a[0] for a in asked[i:i + 500])], check=True, stdout=subprocess.PIPE, text=True)
         said.update(line.split(" ", 1) for line in p.stdout.splitlines())
-    table = collections.defaultdict(lambda: [0, 0.0])
+    table = collections.defaultdict(lambda: [0, 0, 0.0])
     wrong = 0
     for path, objective, want, why in asked:
         what = said.get(str(path), "no answer")
@@ -168,13 +200,14 @@ def main():
             worst, problem = compare(objective, want, why, np.fromfile(path.with_suffix(".answers"), "<f8"))
         line = table[path.name[:3], objective]
         line[0] += 1
-        line[1] = max(line[1], worst)
+        line[1] += splits_on_categories(path)
+        line[2] = max(line[2], worst)
         if problem:
             wrong += 1
             print(f"WRONG {path} ({objective}): {problem}")
-    print(f"{'library':8}{'objective':20}{'models':>7}  largest difference")
-    for (library, objective), (count, worst) in sorted(table.items()):
-        print(f"{library:8}{objective:20}{count:7}  {f'{worst:.1e}' if worst else 'none'}")
+    print(f"{'library':8}{'objective':20}{'models':>7}{'categories':>12}  largest difference")
+    for (library, objective), (count, mixed, worst) in sorted(table.items()):
+        print(f"{library:8}{objective:20}{count:7}{mixed:12}  {f'{worst:.1e}' if worst else 'none'}")
     print(f"{len(asked)} models with {ROWS} rows each, seed {seed}: {wrong or 'none'} wrong")
     if wrong:
         sys.exit(f"The files are in {tmp}")

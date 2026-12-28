@@ -42,6 +42,9 @@ pub fn BandForest.width(b: BandForest) -> u64 { b.low.width }
 /// The names of the columns in order. Empty if the model was trained without names.
 pub fn BandForest.names(b: BandForest) -> [str] { b.low.names.view_of() }
 
+/// As [[Forest.categories]].
+pub fn BandForest.categories(b: BandForest, column: u64) -> [str] from { b } { b.low.categories(column) }
+
 priv fn band<T: Cell>(b: BandForest, row: [T]) -> Band fails { Width, Crossed } {
     let low = finish(b.low, sum_of(b.low, row)?)
     let mid = finish(b.mid, sum_of(b.mid, row)?)

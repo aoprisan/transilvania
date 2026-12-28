@@ -1,9 +1,10 @@
 namespace transilvania
 
 /// A node as a file describes it, whatever the format. A leaf keeps its value in `split`. `weight` is
-/// how much training data came here; it is 0 where that is not used.
+/// how much training data came here; it is 0 where that is not used. With `category`, `split` is where the
+/// set starts in [[Forest.sets]].
 @derive(Copy)
-priv struct Raw { split: f64, leaf: bool, feature: u32, left: u64, right: u64, missing_left: bool, zero_missing: bool, weight: f32 }
+priv struct Raw { split: f64, leaf: bool, feature: u32, left: u64, right: u64, missing_left: bool, zero_missing: bool, category: bool, weight: f32 }
 
 /// A leaf without a value yet.
 priv fn leaf_at(at: u64) -> Node { Node { split: 0.0, left: at.to_u32(), about: LEAF } }
@@ -39,7 +40,8 @@ priv fn plant(mut nodes: Vec<Node>, mut weights: Vec<f32>, raw: [Raw], tree: u64
         weights.push(raw[r.right].weight)
         let missing_right = if r.missing_left { 0 } else { MISSING_RIGHT }
         let zero_missing = if r.zero_missing { ZERO_MISSING } else { 0 }
-        nodes[to] = Node { split: r.split, left: at.to_u32(), about: r.feature | missing_right | zero_missing }
+        let category = if r.category { CATEGORY } else { 0 }
+        nodes[to] = Node { split: r.split, left: at.to_u32(), about: r.feature | missing_right | zero_missing | category }
         todo.push((r.left, at))
         todo.push((r.right, at + 1))
     }
