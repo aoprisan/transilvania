@@ -1,0 +1,76 @@
+namespace transilvania
+
+@derive(std.Json) struct BandCases { rows: Vec<Vec<Option<f32>>>, want: Vec<Vec<f64>> }
+
+priv fn band_cases(name: str) -> BandCases needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<BandCases>(std.sys.Fs.read_text("fixtures/$name.cases.json")?)?
+}
+
+test "a band from one XGBoost model is exactly XGBoost's, and never crosses" {
+    provide { std.sys.SystemFs } {
+        let b = load_xgboost_band(std.sys.Fs.read("fixtures/band.json")?)?
+        let cases = band_cases("band")?
+        assert cases.rows.len() == 250 && b.width() == 4 && b.names()[0] == "hour"
+        for i in 0..cases.rows.len() {
+            let got = b.predict(row_of(cases.rows[i]))?
+            let want = cases.want[i]
+            assert got == Band { low: want[0], mid: want[1], high: want[2] }
+            assert got.low <= got.mid && got.mid <= got.high
+        }
+    }
+}
+
+test "a band from three models fails exactly where they cross" {
+    provide { std.sys.SystemFs } {
+        let b = band_of(
+            load_lightgbm(std.sys.Fs.read("fixtures/lgb_p10.txt")?)?
+            load_lightgbm(std.sys.Fs.read("fixtures/lgb_p50.txt")?)?
+            load_lightgbm(std.sys.Fs.read("fixtures/lgb_p90.txt")?)?
+        )?
+        let cases = band_cases("lgb_band")?
+        let crossed: u64 = 0
+        for i in 0..cases.rows.len() {
+            let (low, mid, high) = (cases.want[i][0], cases.want[i][1], cases.want[i][2])
+            // A crossed band comes back as an ordinary one here, to compare the values as well.
+            let failed = false
+            let got = b.predict(row_of(cases.rows[i])) catch {
+                Crossed { low, mid, high } => { failed = true; Band { low, mid, high } }
+                _ => ?
+            }
+            assert got == Band { low, mid, high }
+            assert failed == !(low <= mid && mid <= high)
+            if failed { crossed += 1 }
+        }
+        assert crossed > 0 && crossed < cases.rows.len()
+    }
+}
+
+test "one quantile is an ordinary XGBoost model" {
+    provide { std.sys.SystemFs } { assert worst("median")? == 0.0 }
+}
+
+test "models that cannot make a band are refused" {
+    provide { std.sys.SystemFs } {
+        let raw = std.sys.Fs.read("fixtures/band.json")?
+        assert (try load_xgboost(raw)) is .Err(.Outputs)
+        assert (try load_xgboost_band(std.sys.Fs.read("fixtures/load.json")?)) is .Err(.Outputs)
+        assert (try load_xgboost_band(std.sys.Fs.read("fixtures/vector.json")?)) is .Err(.Outputs)
+        let mixed = std.text.replace(raw.to_str()?, "[1E-1,5E-1,9E-1]", "[9E-1,5E-1,1E-1]")
+        assert (try load_xgboost_band(std.bytes.of_str(mixed))) is .Err(.Number("quantile_alpha"))
+    }
+    let two = with("\"num_feature\":\"2\"", "\"num_feature\":\"3\"")
+    let one = with("", "")
+    assert (try band_of(load_xgboost(one)?, load_xgboost(one)?, load_xgboost(two)?)) is .Err(_)
+    assert (try band_of(load_xgboost(one)?, load_xgboost(with("[\"a\"", "[\"c\""))?, load_xgboost(one)?)) is .Err(_)
+}
+
+test "a band that crosses says what the models said" {
+    let ten = with("", "")
+    let less = with("[5,10,20]", "[5,7,8]")
+    let b = band_of(load_xgboost(ten)?, load_xgboost(less)?, load_xgboost(ten)?)?
+    let said = try { b.predict([0.0, 1.0])?; "a band" } catch {
+        Crossed { low, mid, high } => "$low $mid $high"
+        Width { .. } => "width"
+    }
+    assert said == "11.0 8.0 11.0"
+}

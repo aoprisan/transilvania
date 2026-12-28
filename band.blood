@@ -1,0 +1,64 @@
+namespace transilvania
+
+/// A low, a middle and a high forecast, such as P10, P50 and P90.
+@derive(Copy, Eq, Show)
+pub struct Band { pub low: f64, pub mid: f64, pub high: f64 }
+
+/// The three models disagree about the order: the low forecast is above the middle one, or the
+/// middle one above the high one. The values are as the models gave them.
+@derive(Copy, Eq, Show)
+pub struct Crossed { pub low: f64, pub mid: f64, pub high: f64 }
+
+/// The three models do not take the same columns.
+@derive(Copy, Eq, Show)
+pub struct Mismatch {}
+
+/// Three forests that answer the same row.
+pub struct BandForest {
+    priv low: Forest
+    priv mid: Forest
+    priv high: Forest
+    /// The three are one XGBoost model, which sorts its answers.
+    priv sorted: bool
+}
+
+/// Makes a band from three models, one for each quantile. They were trained on their own, so they can
+/// contradict each other: [[BandForest.predict]] fails with [[Crossed]] for such a row.
+pub fn band_of(move low: Forest, move mid: Forest, move high: Forest) -> BandForest fails { Mismatch } {
+    if mid.width != low.width || high.width != low.width { fail Mismatch {} }
+    if !same(low.names(), mid.names()) || !same(low.names(), high.names()) { fail Mismatch {} }
+    BandForest { low, mid, high, sorted: false }
+}
+
+priv fn same(a: [str], b: [str]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// How many values a row must have.
+pub fn BandForest.width(b: BandForest) -> u64 { b.low.width }
+
+/// The names of the columns in order. Empty if the model was trained without names.
+pub fn BandForest.names(b: BandForest) -> [str] { b.low.names.view_of() }
+
+priv fn band<T: Cell>(b: BandForest, row: [T]) -> Band fails { Width, Crossed } {
+    let low = finish(b.low, sum_of(b.low, row)?)
+    let mid = finish(b.mid, sum_of(b.mid, row)?)
+    let high = finish(b.high, sum_of(b.high, row)?)
+    if b.sorted {
+        let first = std.f64.min(low, mid)
+        let second = std.f64.max(low, mid)
+        let third = std.f64.min(second, high)
+        return Band { low: std.f64.min(first, third), mid: std.f64.max(first, third), high: std.f64.max(second, high) }
+    }
+    // Written this way round, NaN fails too.
+    if !(low <= mid && mid <= high) { fail Crossed { low, mid, high } }
+    Band { low, mid, high }
+}
+
+/// The band for one row. `std.f32.NAN` stands for a missing value.
+pub fn BandForest.predict(b: BandForest, row: [f32]) -> Band fails { Width, Crossed } { band(b, row)? }
+
+/// As [[BandForest.predict]], for models that were trained on `f64`. See [[Forest.predict_f64]].
+pub fn BandForest.predict_f64(b: BandForest, row: [f64]) -> Band fails { Width, Crossed } { band(b, row)? }

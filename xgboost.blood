@@ -2,9 +2,11 @@ namespace transilvania
 
 @derive(std.Json) priv struct Head { learner: HeadLearner }
 @derive(std.Json) priv struct HeadLearner {
-    gradient_booster: Named, objective: Named, learner_model_param: Param, feature_names: Option<Vec<str>>
+    gradient_booster: Named, objective: Objective, learner_model_param: Param, feature_names: Option<Vec<str>>
 }
 @derive(std.Json) priv struct Named { name: str }
+@derive(std.Json) priv struct Objective { name: str, quantile_loss_param: Option<Quantiles> }
+@derive(std.Json) priv struct Quantiles { quantile_alpha: str }
 @derive(std.Json) priv struct Param { base_score: str, num_class: str, num_feature: str, num_target: Option<str> }
 
 @derive(std.Json) priv struct Body { learner: BodyLearner }
@@ -12,6 +14,8 @@ namespace transilvania
 @derive(std.Json) priv struct Booster { model: Model }
 @derive(std.Json) priv struct Model {
     trees: Vec<Tree>
+    /// Which output each tree belongs to.
+    tree_info: Option<Vec<u64>>
     /// Only a dropout model has it. XGBoost 3.5 calls those `gbtree` as well.
     weight_drop: Option<Vec<f32>>
 }
@@ -22,7 +26,9 @@ namespace transilvania
     split_conditions: Vec<f32>
     default_left: Vec<u8>
     split_type: Vec<u8>
+    tree_param: Option<TreeParam>
 }
+@derive(std.Json) priv struct TreeParam { size_leaf_vector: Option<str> }
 
 priv fn read<T: std.Json>(raw: [u8]) -> T fails { Refused } {
     std.json.decode_bytes<T>(raw) catch {
@@ -31,18 +37,23 @@ priv fn read<T: std.Json>(raw: [u8]) -> T fails { Refused } {
 }
 
 priv fn link_of(objective: str) -> Option<Link> {
-    if objective == "reg:squarederror" || objective == "reg:absoluteerror" { return .Some(.Identity) }
+    if objective == "reg:squarederror" || objective == "reg:absoluteerror" || objective == "reg:quantileerror" { return .Some(.Identity) }
     if objective == "binary:logistic" || objective == "reg:logistic" { return .Some(.Logistic { steep: 1.0 }) }
     if objective == "count:poisson" || objective == "reg:gamma" || objective == "reg:tweedie" { return .Some(.Exp) }
     .None
 }
 
-/// The base score as the sum of the leaves starts. The file has it as a result, such as a
-/// probability. XGBoost 3 writes it in brackets, because there can be several.
-priv fn base_of(text: str, link: Link) -> f32 fails { Refused } {
+/// Numbers as XGBoost 3 writes them: `[1E-1,5E-1]`. Older versions write a single one without brackets.
+priv fn list(text: str, name: str) -> Vec<f32> fails { Refused } {
     let inner = if text.starts_with("[") && text.ends_with("]") { text[1..text.len() - 1].clone() } else { text.clone() }
-    if inner.contains(",") { fail .Outputs }
-    let score = std.num.parse_f32(inner) catch { _ => fail .Number("base_score") }
+    let out: Vec<f32> = []
+    for part in inner.split(",") { out.push(std.num.parse_f32(part) catch { std.Malformed { .. } => fail .Number(name.clone()) }) }
+    out
+}
+
+/// The base score as the sum of the leaves starts. The file has it as a result, such as a
+/// probability.
+priv fn base_of(score: f32, link: Link) -> f32 fails { Refused } {
     let base = match link {
         .Identity => score
         .Logistic { .. } => {
@@ -66,6 +77,8 @@ priv fn raw_of(t: Tree, tree: u64) -> Vec<Raw> fails { Refused } {
     let n = t.left_children.len()
     let same = t.right_children.len() == n && t.split_indices.len() == n && t.split_conditions.len() == n
         && t.default_left.len() == n && t.split_type.len() == n
+    // A leaf with a value for each output.
+    if t.tree_param is .Some(p) && p.size_leaf_vector is .Some(k) && k != "0" && k != "1" { fail .Outputs }
     if !same { fail .Broken(tree) }
     let raw: Vec<Raw> = Vec.with_capacity(n)
     for i in 0..n {
@@ -84,23 +97,65 @@ priv fn raw_of(t: Tree, tree: u64) -> Vec<Raw> fails { Refused } {
     raw
 }
 
-/// Reads a model that XGBoost saved with `save_model("name.json")`.
-///
-/// Uses every tree in the file, as `Booster.predict` does. After early stopping, cut the model
-/// to its best round before saving it.
-pub fn load_xgboost(raw: [u8]) -> Forest fails { Refused } {
+/// One forest for each output.
+priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
     let head = read<Head>(raw)?.learner
     if head.gradient_booster.name != "gbtree" { fail .Booster(head.gradient_booster.name.clone()) }
     let link = link_of(head.objective.name) ?? { fail .Objective(head.objective.name.clone()) }
     let p = head.learner_model_param
     let targets = p.num_target ?? "1"
-    if p.num_class != "0" && p.num_class != "1" || targets != "1" && targets != "0" { fail .Outputs }
+    if p.num_class != "0" && p.num_class != "1" { fail .Outputs }
+    if targets != "$outputs" && !(outputs == 1 && targets == "0") { fail .Outputs }
+    if outputs > 1 {
+        let .Some(q) = head.objective.quantile_loss_param else { fail .Outputs }
+        let levels = list(q.quantile_alpha, "quantile_alpha")?
+        if levels.len() != outputs { fail .Number("quantile_alpha") }
+        // XGBoost sorts the answers of a row, so other orders would mix up the names.
+        for i in 1..outputs { if !(levels[i - 1] < levels[i]) { fail .Number("quantile_alpha") } }
+    }
     let width = std.num.parse_u64(p.num_feature) catch { _ => fail .Number("num_feature") }
-    let base = base_of(p.base_score, link)?
-    let body = read<Body>(raw)?
-    if body.learner.gradient_booster.model.weight_drop is .Some(_) { fail .Booster("dart") }
-    let nodes: Vec<Node> = []
-    let roots: Vec<u32> = []
-    for t in body.learner.gradient_booster.model.trees { roots.push(plant(mut nodes, raw_of(t, roots.len())?, roots.len(), width)?) }
-    Forest { nodes, roots, base: base.to_f64(), over: 1.0, link, single: true, width, names: head.feature_names ?? [] }
+    let scores = list(p.base_score, "base_score")?
+    if scores.len() != outputs { fail .Outputs }
+
+    let model = read<Body>(raw)?.learner.gradient_booster.model
+    if model.weight_drop is .Some(_) { fail .Booster("dart") }
+    let owner = model.tree_info ?? Vec.filled(model.trees.len(), 0)
+    if owner.len() != model.trees.len() { fail .Number("tree_info") }
+    for o in owner { if o >= outputs { fail .Outputs } }
+
+    let names: Vec<str> = if head.feature_names is .Some(n) { n.clone() } else { [] }
+    let forests: Vec<Forest> = []
+    for output in 0..outputs {
+        let nodes: Vec<Node> = []
+        let roots: Vec<u32> = []
+        for i in 0..model.trees.len() {
+            if owner[i] == output { roots.push(plant(mut nodes, raw_of(model.trees[i], i)?, i, width)?) }
+        }
+        forests.push(Forest {
+            nodes, roots, base: base_of(scores[output], link)?.to_f64(), over: 1.0, link, single: true, width
+            names: names.clone()
+        })
+    }
+    forests
+}
+
+/// Reads a model that XGBoost saved with `save_model("name.json")`.
+///
+/// Uses every tree in the file, as `Booster.predict` does. After early stopping, cut the model
+/// to its best round before saving it.
+pub fn load_xgboost(raw: [u8]) -> Forest fails { Refused } {
+    let all = load_outputs(raw, 1)?
+    all.pop() ?? { fail .Outputs }
+}
+
+/// Reads one XGBoost model that was trained with `reg:quantileerror` and three rising values for
+/// `quantile_alpha`, such as `[0.1, 0.5, 0.9]`.
+///
+/// XGBoost sorts the three answers for a row, and so does this. Such a band never crosses.
+pub fn load_xgboost_band(raw: [u8]) -> BandForest fails { Refused } {
+    let all = load_outputs(raw, 3)?
+    let high = all.pop() ?? { fail .Outputs }
+    let mid = all.pop() ?? { fail .Outputs }
+    let low = all.pop() ?? { fail .Outputs }
+    BandForest { low, mid, high, sorted: true }
 }

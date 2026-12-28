@@ -14,9 +14,11 @@ One milestone at a time. Stop after each and show the results.
 - `decision_type` packs the missing-value rule: none, zero or NaN.
 - `average_output` for random forests.
 
-## M3. Quantiles
+## M3. Quantiles (done, one decision open)
 
 A band instead of one number: P10, P50 and P90, from three models or from one `reg:quantileerror` model with several outputs. Check that the band never crosses, and decide with me what happens if it does.
+
+Open: three separate models can cross. For now `predict` fails with `Crossed` and the three values, because no forecast is better than a wrong one. The alternative is to sort them, as XGBoost does within one model.
 
 ## M4. Why this number?
 

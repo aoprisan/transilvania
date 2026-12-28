@@ -13,6 +13,7 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `lib.blood`: `Forest`, the walk, and what happens to the sum.
 - `plant.blood`: checks a tree and copies it into the forest, whatever its format.
 - `xgboost.blood`, `lightgbm.blood`: read and check a file, and turn it into `Raw` nodes for `plant`.
+- `band.blood`: three forests for one row, for quantiles.
 - `refused.blood`: every reason to refuse a file.
 - `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
 - `examples/`: `tomorrow` (the demo) and `speed`.

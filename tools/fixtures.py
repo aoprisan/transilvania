@@ -107,6 +107,41 @@ save_lgb("lgb_linear", {"objective": "regression", "linear_tree": True, "num_lea
 save_lgb("lgb_category", {"objective": "regression", "num_leaves": 4}, lambda y: y, 2,
          change=lambda x, y: (np.c_[np.nan_to_num(x[:, 0]).round().clip(0, 23), x[:, 1:]], y),
          categorical_feature=["hour"])
+
+
+def save_band():
+    """P10, P50 and P90: from one XGBoost model, and from three LightGBM models. Trained too little on
+    too few rows, so that some of the bands cross."""
+    x, load = data(5, 400)
+    test, _ = data(2, 250)
+    levels = [0.1, 0.5, 0.9]
+    many = {"max_depth": 4, "eta": 0.5, "min_child_weight": 0, "lambda": 0, "seed": 0, "objective": "reg:quantileerror"}
+    one = xgb.DMatrix(x, load, feature_names=NAMES)
+    m = xgb.train({**many, "quantile_alpha": levels}, one, 10)
+    m.save_model(OUT / "band.json")
+    ask = xgb.DMatrix(test, feature_names=NAMES)
+    before, want = m.predict(ask, output_margin=True), m.predict(ask)
+    assert (np.diff(before) < 0).any(), "no band crosses before XGBoost sorts"
+    rows = [[None if np.isnan(v) else float(v) for v in r] for r in test]
+    (OUT / "band.cases.json").write_text(json.dumps({"rows": rows, "want": want.astype("f8").tolist()}))
+    # Several values in each leaf: refused.
+    xgb.train({**many, "quantile_alpha": levels, "multi_strategy": "multi_output_tree", "max_depth": 2}, one, 1).save_model(OUT / "vector.json")
+    save("median", {**many, "quantile_alpha": 0.5}, lambda y: y, 10)
+
+    wants = []
+    for level in levels:
+        path = OUT / f"lgb_p{round(level * 100)}.txt"
+        lgb.train({"objective": "quantile", "alpha": level, "num_leaves": 12, "learning_rate": 0.3, "min_data_in_leaf": 3,
+                   "seed": 0, "deterministic": True, "num_threads": 1, "verbose": -1},
+                  lgb.Dataset(x, load, feature_name=NAMES), 10).save_model(path)
+        wants.append(lgb.Booster(model_file=path).predict(test.astype("f8")))
+    want = np.stack(wants, axis=1)
+    crossed = (np.diff(want) < 0).any(axis=1)
+    assert 0 < crossed.sum() < len(want)
+    (OUT / "lgb_band.cases.json").write_text(json.dumps({"rows": rows, "want": want.tolist()}))
+
+
+save_band()
 for name in ("lgb_linear", "lgb_category", "dart"):
     (OUT / f"{name}.cases.json").unlink()
 print("lightgbm", lgb.__version__)

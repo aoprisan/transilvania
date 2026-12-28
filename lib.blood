@@ -90,7 +90,7 @@ priv fn sum_of<T: Cell>(f: Forest, row: [T]) -> f64 fails { Width } {
 }
 
 /// The sum as a forecast, in the precision of the library that trained the model.
-priv fn Forest.finish(f: Forest, sum: f64) -> f64 {
+priv fn finish(f: Forest, sum: f64) -> f64 {
     if f.single {
         let s = sum.to_f32()
         return (match f.link {
@@ -118,9 +118,9 @@ pub fn Forest.margin(f: Forest, row: [f32]) -> f32 fails { Width } { sum_of(f, r
 pub fn Forest.margin_f64(f: Forest, row: [f64]) -> f64 fails { Width } { sum_of(f, row)? }
 
 /// The forecast for one row. `std.f32.NAN` stands for a missing value.
-pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } { f.finish(sum_of(f, row)?).to_f32() }
+pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } { finish(f, sum_of(f, row)?).to_f32() }
 
 /// The forecast for one row of `f64`. LightGBM compares and adds in `f64`, so use this if the
 /// model was trained on `f64` and must agree with LightGBM exactly. XGBoost rounds every row to
 /// `f32`, and so does this for a model from XGBoost.
-pub fn Forest.predict_f64(f: Forest, row: [f64]) -> f64 fails { Width } { f.finish(sum_of(f, row)?) }
+pub fn Forest.predict_f64(f: Forest, row: [f64]) -> f64 fails { Width } { finish(f, sum_of(f, row)?) }
