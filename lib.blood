@@ -5,18 +5,26 @@
 /// [[Forest.predict]] walks through it.
 namespace transilvania
 
-/// Marks a leaf in [[Node.feature]].
-const LEAF: u32 = 0xffffffff
+/// The bits of [[Node.about]] that hold the column. It is 0 in a leaf.
+const COLUMN: u32 = 0x1fff_ffff
+/// This node is a leaf.
+const LEAF: u32 = 0x2000_0000
+/// A missing value goes right.
+const MISSING_RIGHT: u32 = 0x8000_0000
+/// Zero counts as missing.
+const ZERO_MISSING: u32 = 0x4000_0000
 
 /// LightGBM counts everything up to here as zero, the limit included: `1e-35f` as an `f64`.
 const NEAR_ZERO: f64 = 1.0e-35f32.to_f64()
 
-/// One node. A leaf keeps its value in `split`.
+/// One node. A leaf keeps its value in `split` and leads to itself.
 ///
 /// `x` goes right if `x >= split`, so a split that is not a number sends every number left.
 /// `f64` holds both formats: an `f32` fits into it unchanged.
+///
+/// 16 bytes, so four fit into a cache line. The right child is always the one after the left.
 @derive(Copy, Eq)
-priv struct Node { split: f64, feature: u32, left: u32, right: u32, missing_left: bool, zero_missing: bool }
+priv struct Node { split: f64, left: u32, about: u32 }
 
 /// What happens to the sum of the leaves.
 @derive(Copy, Eq, Show)
@@ -67,33 +75,127 @@ pub fn Forest.trees(f: Forest) -> u64 { f.roots.len() }
 /// The names of the columns in order. Empty if the model was trained without names.
 pub fn Forest.names(f: Forest) -> [str] { f.names.view_of() }
 
+/// How many walks run side by side. A processor waits for memory in each step of a walk, and can
+/// do other walks in the meantime.
+const LANES: u64 = 8
+
 @inline
-priv fn goes_left(n: Node, x: f64) -> bool {
-    let missing = std.f64.is_nan(x) || n.zero_missing && x >= -NEAR_ZERO && x <= NEAR_ZERO
-    if missing { n.missing_left } else { !(x >= n.split) }
+priv fn is_leaf(n: Node) -> bool { n.about & LEAF != 0 }
+
+@inline
+priv fn column_of(n: Node) -> u64 { (n.about & COLUMN).to_u64() }
+
+@inline
+priv fn bit(yes: bool) -> u32 { if yes { 1 } else { 0 } }
+
+/// Where `x` goes next. It stays at a leaf.
+///
+/// Without a single branch: half of the guesses about one would be wrong, and each wrong guess costs
+/// more than this whole step.
+///
+/// A missing value is never `>= split`, so it needs no more than its own bit. `plant` made sure that
+/// `left + 1` fits.
+@inline(always) @overflow(wrap)
+priv fn child(n: Node, x: f64, single: bool) -> u32 {
+    let nan = bit(std.f64.is_nan(x)) & (n.about >> 31)
+    let right = bit(x >= n.split)
+    if !single {
+        // Only LightGBM has this rule. `single` is known where this is inlined.
+        let zero = bit(x >= -NEAR_ZERO) & bit(x <= NEAR_ZERO) & (n.about >> 30)
+        right = right & (zero ^ 1) | zero & (n.about >> 31)
+    }
+    n.left + ((right | nan) & ((n.about >> 29) ^ 1))
+}
+
+@inline
+priv fn cell<T: Cell>(row: [T], at: u64, single: bool) -> f64 {
+    if single { T.rounded(row[at]) } else { T.wide(row[at]) }
 }
 
 /// Goes from one root to a leaf.
+@inline(always)
 priv fn walk<T: Cell>(nodes: [Node], root: u32, row: [T], single: bool) -> f64 {
-    let at = root.to_u64()
+    let at = root
     loop {
-        let n = nodes[at]
-        if n.feature == LEAF { break n.split }
-        let x = if single { T.rounded(row[n.feature.to_u64()]) } else { T.wide(row[n.feature.to_u64()]) }
-        at = (if goes_left(n, x) { n.left } else { n.right }).to_u64()
+        let n = nodes[at.to_u64()]
+        if is_leaf(n) { break n.split }
+        at = child(n, cell(row, column_of(n), single), single)
     }
+}
+
+/// Goes from [[LANES]] roots to their leaves. The row of walk `i` starts at `from + i * step` in `rows`.
+@inline(always) @overflow(wrap)
+priv fn walk_lanes<T: Cell>(nodes: [Node], mut at: [u32; 8], rows: [T], from: u64, step: u64, single: bool) {
+    loop {
+        let all = LEAF
+        for i in 0..LANES {
+            let n = nodes[at[i].to_u64()]
+            all &= n.about
+            at[i] = child(n, cell(rows, from + i * step + column_of(n), single), single)
+        }
+        if all != 0 { break }
+    }
+}
+
+/// Adds the leaves of all trees in the order of the file. `T` and `single` as in [[walk]].
+@inline(always)
+priv fn add_up<T: Cell>(f: Forest, row: [T], single: bool) -> f64 {
+    let nodes = f.nodes.view_of()
+    let sum = f.base
+    let done: u64 = 0
+    let at: [u32; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    while done + LANES <= f.roots.len() {
+        for i in 0..LANES { at[i] = f.roots[done + i] }
+        walk_lanes(nodes, mut at, row, 0, 0, single)
+        for i in 0..LANES { sum = plus(sum, nodes[at[i].to_u64()].split, single) }
+        done += LANES
+    }
+    for t in done..f.roots.len() { sum = plus(sum, walk(nodes, f.roots[t], row, single), single) }
+    sum
+}
+
+@inline
+priv fn plus(a: f64, b: f64, single: bool) -> f64 {
+    if single { (a.to_f32() + b.to_f32()).to_f64() } else { a + b }
 }
 
 priv fn sum_of<T: Cell>(f: Forest, row: [T]) -> f64 fails { Width } {
     if row.len() != f.width { fail Width { want: f.width, got: row.len() } }
-    if f.single {
-        let sum = f.base.to_f32()
-        for root in f.roots { sum += walk(f.nodes.view_of(), root, row, true).to_f32() }
-        return sum.to_f64()
+    if f.single { add_up(f, row, true) } else { add_up(f, row, false) }
+}
+
+/// How many rows go through a tree before the next tree. Few enough to stay in the fastest cache.
+const BLOCK: u64 = 64
+
+/// As [[add_up]] for each row, but tree by tree: the nodes of a tree are read once for a whole block.
+@inline(always)
+priv fn add_up_rows<T: Cell>(f: Forest, rows: [T], single: bool) -> Vec<f64> {
+    let nodes = f.nodes.view_of()
+    let count = rows.len() / f.width
+    let sums: Vec<f64> = Vec.filled(count, f.base)
+    // Rows that do not fill all lanes are walked one by one.
+    let even = count - count % LANES
+    let first: u64 = 0
+    while first < even {
+        let last = std.num.min(first + BLOCK, even)
+        for root in f.roots {
+            let r = first
+            while r < last {
+                let at: [u32; 8] = [root, root, root, root, root, root, root, root]
+                walk_lanes(nodes, mut at, rows, r * f.width, f.width, single)
+                for i in 0..LANES { sums[r + i] = plus(sums[r + i], nodes[at[i].to_u64()].split, single) }
+                r += LANES
+            }
+        }
+        first = last
     }
-    let sum = f.base
-    for root in f.roots { sum += walk(f.nodes.view_of(), root, row, false) }
-    sum
+    for r in even..count { sums[r] = add_up(f, rows[r * f.width..(r + 1) * f.width], single) }
+    sums
+}
+
+priv fn sums_of<T: Cell>(f: Forest, rows: [T]) -> Vec<f64> fails { Width } {
+    if rows.len() % f.width != 0 { fail Width { want: f.width, got: rows.len() % f.width } }
+    if f.single { add_up_rows(f, rows, true) } else { add_up_rows(f, rows, false) }
 }
 
 /// The sum as a forecast, in the precision of the library that trained the model.
@@ -131,3 +233,17 @@ pub fn Forest.predict(f: Forest, row: [f32]) -> f32 fails { Width } { finish(f, 
 /// model was trained on `f64` and must agree with LightGBM exactly. XGBoost rounds every row to
 /// `f32`, and so does this for a model from XGBoost.
 pub fn Forest.predict_f64(f: Forest, row: [f64]) -> f64 fails { Width } { finish(f, sum_of(f, row)?) }
+
+/// The forecasts for many rows, which follow each other in `rows` without gaps. Exactly what
+/// [[Forest.predict]] gives for each of them, and quicker if the forest is large. If the last row is too short, it fails with
+/// the length of that row.
+pub fn Forest.predict_rows(f: Forest, rows: [f32]) -> Vec<f32> fails { Width } {
+    let sums = sums_of(f, rows)?
+    [finish(f, s).to_f32() for s in sums]
+}
+
+/// As [[Forest.predict_rows]], from and to `f64`. See [[Forest.predict_f64]].
+pub fn Forest.predict_rows_f64(f: Forest, rows: [f64]) -> Vec<f64> fails { Width } {
+    let sums = sums_of(f, rows)?
+    [finish(f, s) for s in sums]
+}

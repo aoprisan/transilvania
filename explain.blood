@@ -21,9 +21,9 @@ priv fn means_of(nodes: [Node], weights: [f32]) -> Vec<f32> {
     for back in 0..nodes.len() {
         let i = nodes.len() - 1 - back
         let n = nodes[i]
-        means[i] = if n.feature == LEAF { n.split.to_f32() } else {
-            let (l, r) = (n.left.to_u64(), n.right.to_u64())
-            (means[l] * weights[l] + means[r] * weights[r]) / weights[i]
+        means[i] = if is_leaf(n) { n.split.to_f32() } else {
+            let l = n.left.to_u64()
+            (means[l] * weights[l] + means[l + 1] * weights[l + 1]) / weights[i]
         }
     }
     means
@@ -48,9 +48,9 @@ pub fn Forest.explain(f: Forest, row: [f32]) -> Reasons fails { Width, NoReasons
         base += f.means[at]
         loop {
             let n = f.nodes[at]
-            if n.feature == LEAF { break }
-            let column = n.feature.to_u64()
-            let next = (if goes_left(n, row[column].to_f64()) { n.left } else { n.right }).to_u64()
+            if is_leaf(n) { break }
+            let column = column_of(n)
+            let next = child(n, row[column].to_f64(), f.single).to_u64()
             tree[column] += f.means[next] - f.means[at]
             at = next
         }

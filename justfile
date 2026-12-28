@@ -27,11 +27,15 @@ demo:
 why:
     blood run transilvania_examples.why.main
 
-# Nanoseconds for one forecast
+# Nanoseconds for one forecast: one row at a time, and 10,000 rows at once
 speed:
     blood run --release transilvania_examples.speed.main
 
-# Train the test models again (needs Python with xgboost and numpy)
+# The same rows and models through XGBoost and this, one thread each (needs Python with xgboost and numpy)
+versus:
+    python3 tools/versus.py
+
+# Train the test models again (needs Python with xgboost, lightgbm and numpy)
 fixtures:
     python3 tools/fixtures.py
 

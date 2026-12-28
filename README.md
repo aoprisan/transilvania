@@ -61,6 +61,20 @@ The tests compare 250 rows per model with what XGBoost 3.5.0 itself says, missin
 | LightGBM | `binary`, `cross_entropy` | at most 1e-15 of the value (`binary` is tested) |
 | LightGBM | `poisson`, `gamma`, `tweedie` | at most 1e-15 of the value (`poisson` is tested) |
 
+## How fast is it?
+
+Nanoseconds per row, one thread, measured on a virtual machine with an Intel Xeon at 2.10 GHz (Linux, 4 vCPUs). XGBoost 3.5.0 is called through its C interface, so Python does not slow it down. Both get the same models and the same 10,000 random rows, and both sums agree.
+
+| Forest | XGBoost, row by row | `predict` | XGBoost, all rows at once | `predict_rows` |
+|---|---|---|---|---|
+| 40 trees, depth 4 | 12,500 | 370 | 290 | 430 |
+| 500 trees, depth 6 | 35,200 | 7,500 | 7,800 | 7,400 |
+| 1,500 trees, depth 8 | 427,000 | 71,700 | 35,500 | 36,300 |
+
+One row at a time, XGBoost spends much of its time on preparing the call. For many rows at once it is quicker on a small forest, and the two are about level on larger ones. These are single runs on a shared machine, and the same measurement moved by up to a quarter between runs. More threads were not tried. `just versus` repeats it, `just speed` measures without XGBoost.
+
+`predict_rows` takes many rows, one after another, in one flat list. It pays off when the forest no longer fits in the processor's cache; for a small forest it is no quicker than `predict`.
+
 ## Limits
 
 - **Only XGBoost's JSON and LightGBM's text format `v4`.** Not `.ubj`.

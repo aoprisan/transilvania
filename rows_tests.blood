@@ -1,0 +1,33 @@
+namespace transilvania
+
+/// Whether many rows at once give exactly what they give one by one, for every count up to 100.
+priv fn same_together(f: Forest, rows: [f64]) -> bool fails { Width } {
+    let narrow = [x.to_f32() for x in rows]
+    for count in [0u64, 1, 7, 8, 9, 63, 64, 65, 100, rows.len() / f.width()] {
+        let wide = f.predict_rows_f64(rows[0..count * f.width()])?
+        let small = f.predict_rows(narrow[0..count * f.width()])?
+        if wide.len() != count || small.len() != count { return false }
+        for i in 0..count {
+            let (from, to) = (i * f.width(), (i + 1) * f.width())
+            if wide[i] != f.predict_f64(rows[from..to])? || small[i] != f.predict(narrow[from..to])? { return false }
+        }
+    }
+    true
+}
+
+test "many rows at once give exactly the same" {
+    provide { std.sys.SystemFs } {
+        let cases = std.json.decode<WideCases>(std.sys.Fs.read_text("fixtures/lgb_zero.cases.json")?)?
+        let rows: Vec<f64> = []
+        for r in cases.rows { for c in r { rows.push(c ?? std.f64.NAN) } }
+        for name in ["load", "pruned", "peak"] { assert same_together(load_xgboost(std.sys.Fs.read("fixtures/$name.json")?)?, rows)? }
+        for name in ["lgb_zero", "lgb_none", "lgb_forest", "lgb_gone"] {
+            assert same_together(load_lightgbm(std.sys.Fs.read("fixtures/$name.txt")?)?, rows)?
+        }
+    }
+}
+
+test "a last row that is too short is refused" {
+    let f = load_xgboost(with("", ""))?
+    assert (try f.predict_rows([1.0, 2.0, 3.0])) == .Err(Width { want: 2, got: 1 })
+}

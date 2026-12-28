@@ -115,6 +115,7 @@ priv fn load_outputs(raw: [u8], outputs: u64) -> Vec<Forest> fails { Refused } {
         for i in 1..outputs { if !(levels[i - 1] < levels[i]) { fail .Number("quantile_alpha") } }
     }
     let width = std.num.parse_u64(p.num_feature) catch { _ => fail .Number("num_feature") }
+    if width == 0 { fail .Number("num_feature") }
     let scores = list(p.base_score, "base_score")?
     if scores.len() != outputs { fail .Outputs }
 

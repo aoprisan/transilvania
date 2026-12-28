@@ -24,9 +24,16 @@ Open: three separate models can cross. For now `predict` fails with `Crossed` an
 
 `explain(row)`: how much each column moved the forecast. Start with XGBoost's `pred_contribs` and `approx_contribs=True`, which is simple, and compare with it. Exact SHAP only if I ask for it.
 
-## M5. Speed
+## M5. Speed (done)
 
 A fair comparison with XGBoost: one row and 10,000 rows, one thread each. Then try a tighter node layout and several rows at a time. Keep a change only if `just speed` shows it.
+
+Kept, each measured against the version before it:
+- A node of 16 bytes with the right child next to the left one: 12 to 19% quicker.
+- Steps without branches, eight trees side by side for one row: the forest of 500 trees takes about half the time.
+- `predict_rows`, 64 rows at a time: twice as quick with 1,500 trees, no gain with 40.
+
+Dropped: eight trees side by side with branches (slower), and a list of start positions for each lane (slowed down single rows). Not tried: SIMD gathers, which Blood 0.0.25 does not have, and threads.
 
 ## M6. Release 0.1.0
 

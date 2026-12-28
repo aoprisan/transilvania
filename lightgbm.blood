@@ -125,7 +125,7 @@ priv fn lightgbm_raw(s: Section, tree: u64) -> Vec<Raw> fails { Refused } {
         let default_left = kind / 2 % 2 == 1
         let missing = kind / 4
         let t = thresholds[i]
-        if std.f64.is_nan(t) || features[i] < 0 || features[i] >= LEAF.to_i64() { fail .Broken(tree) }
+        if std.f64.is_nan(t) || features[i] < 0 || features[i] > COLUMN.to_i64() { fail .Broken(tree) }
         raw.push(Raw {
             split: split_of(t), leaf: false, feature: features[i].to_u32()
             left: place(lefts[i], splits), right: place(rights[i], splits)

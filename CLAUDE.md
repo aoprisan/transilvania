@@ -16,6 +16,7 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `band.blood`: three forests for one row, for quantiles.
 - `explain.blood`: how much each column moved a forecast.
 - `refused.blood`: every reason to refuse a file.
+- `tools/versus.py`, `tools/versus.c`: the comparison with XGBoost, `just versus`.
 - `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
 - `examples/`: `tomorrow` (the demo), `why` and `speed`.
 
@@ -33,6 +34,12 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `Forest.single` is true for XGBoost: the row is rounded to `f32`, and sums and links are `f32`.
 - LightGBM's `x <= t` becomes `x < next f64 after t` when it is loaded, so there is one walk.
 - `predict` takes and gives `f32`, `predict_f64` takes and gives `f64`. Both work for both formats.
+
+## The walk
+
+- A `Node` is 16 bytes and its right child is `left + 1`. A leaf keeps its value in `split` and leads to itself, so a walk may take more steps than a tree is deep.
+- A step has no branches, and eight walks run side by side. The sum is still added in file order.
+- Change it only if `just speed` shows a gain, with runs of old and new taking turns: this kind of machine is noisy.
 
 ## More rules
 
