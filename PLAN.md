@@ -39,7 +39,7 @@ Dropped: eight trees side by side with branches (slower), and a list of start po
 
 Changelog, tag, and a check that `blood pkg add` works from an empty project.
 
-The check passed with a local clone and a local tag. Left to do: put the date in `CHANGELOG.md`, then tag `v0.1.0` and push the tag. Until then the `blood pkg add` line in the README does not work.
+The check passed with a local tag, and from GitHub with a commit in place of the tag and `caps: []`. Left to do: put the date in `CHANGELOG.md`, then tag `v0.1.0` and push the tag. Until then the `blood pkg add` line in the README does not work.
 
 ## Later, maybe
 
