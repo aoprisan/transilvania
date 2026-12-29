@@ -55,7 +55,7 @@ Tried and dropped: a step without branches for categories. It was slower than th
 
 Categories, documentation, and this decision: an XGBoost file with rounds after the best one is refused. `XGBRegressor.predict` leaves them out and `Booster.predict` does not, so either choice would be wrong for somebody.
 
-## M9. Real data (done, not released)
+## M9. Real data (done, in 0.3.0)
 
 `just real` trains models on real electricity demand and compares them on a year they have not seen. All were right.
 

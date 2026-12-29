@@ -11,7 +11,7 @@ The name: *trans silvam*, Latin for "beyond the forest".
 It needs Blood 0.0.25. In your project:
 
 ```sh
-blood pkg add github:aoprisan/transilvania@v0.2.0
+blood pkg add github:aoprisan/transilvania@v0.3.0
 ```
 
 In Python, once:
@@ -47,7 +47,7 @@ let band = transilvania.load_xgboost_band(raw)?.predict(row)?
 There are two ways to get one:
 
 - **One XGBoost model** with `reg:quantileerror` and three rising values for `quantile_alpha`, such as `[0.1, 0.5, 0.9]`. XGBoost 3.5 sorts the three answers for a row, and so does this. Such a band never crosses.
-- **Three models**, one for each quantile, from either library: `transilvania.band_of(low, mid, high)`. They were trained on their own and can contradict each other. For such a row `predict` fails with [`Crossed`](docs/errors.md#crossed), which holds the three values, and `predict_sorted` puts them in order (not in version 0.2.0).
+- **Three models**, one for each quantile, from either library: `transilvania.band_of(low, mid, high)`. They were trained on their own and can contradict each other. For such a row `predict` fails with [`Crossed`](docs/errors.md#crossed), which holds the three values, and `predict_sorted` puts them in order.
 
 ### Why this number?
 

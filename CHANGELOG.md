@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.3.0 (2026-12-29)
 
 - `BandForest.predict_sorted` and `predict_sorted_f64` always give a band. Where three separate models contradict each other, they put the values in order, and `predict` still fails with `Crossed`.
 - `just real` trains models on real electricity demand and compares them.

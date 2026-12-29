@@ -50,7 +50,7 @@ Expect this. With three LightGBM models trained on [real electricity demand](how
 let band = forest.predict_sorted(row)?
 ```
 
-You then no longer see that the models disagreed. Before you rely on it, count how often `predict` fails and by how much: large gaps say that something is wrong with the models, and there sorting [can make the middle forecast worse](how-it-works.md#on-real-data). `predict_sorted` is not in version 0.2.0.
+You then no longer see that the models disagreed. Before you rely on it, count how often `predict` fails and by how much: large gaps say that something is wrong with the models, and there sorting [can make the middle forecast worse](how-it-works.md#on-real-data).
 
 One XGBoost model with three levels never gives this.
 
