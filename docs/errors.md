@@ -42,18 +42,15 @@ XGBoost stopped early: the best result came after `best` rounds, but the file ha
 
 ### `Crossed`
 
-`Crossed { low, mid, high }`: three separate models contradict each other for this row, for example with a low forecast above the middle one. The values are as the models gave them. If a band in the wrong order is better for you than none, sort them:
+`Crossed { low, mid, high }`: three separate models contradict each other for this row, for example with a low forecast above the middle one. The values are as the models gave them.
+
+Expect this. With three LightGBM models trained on [real electricity demand](how-it-works.md#on-real-data), one row in twelve crossed, and almost half of the rows with missing values. If you want a band for every row, let the library sort the three values:
 
 ```blood
-let band = forest.predict(row) catch {
-    transilvania.Crossed { low, mid, high } => {
-        let (small, large) = (std.f64.min(low, mid), std.f64.max(low, mid))
-        let middle = std.f64.max(small, std.f64.min(large, high))
-        transilvania.Band { low: std.f64.min(small, high), mid: middle, high: std.f64.max(large, high) }
-    }
-    transilvania.Width { want, got } => fail transilvania.Width { want, got }
-}
+let band = forest.predict_sorted(row)?
 ```
+
+You then no longer see that the models disagreed. Before you rely on it, count how often `predict` fails and by how much: large gaps say that something is wrong with the models, and there sorting [can make the middle forecast worse](how-it-works.md#on-real-data). `predict_sorted` is not in version 0.2.0.
 
 One XGBoost model with three levels never gives this.
 

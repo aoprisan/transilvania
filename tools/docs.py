@@ -194,7 +194,7 @@ def main():
     check_links()
     with tempfile.TemporaryDirectory(prefix="transilvania-docs-") as tmp:
         copy = pathlib.Path(tmp) / "copy"
-        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", ".blood"))
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", ".blood", ".real"))
         check_guide(copy)
         check_snippets(copy)
         if PYTHON:

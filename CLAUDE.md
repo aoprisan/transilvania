@@ -18,10 +18,11 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 - `refused.blood`: every reason to refuse a file.
 - `tools/versus.py`, `tools/versus.c`: the comparison with XGBoost, `just versus`.
 - `tools/sweep.py`: random models against both libraries, `just sweep`. `tools/fuzz.py`: damaged files, `just fuzz`.
+- `tools/real.py`: models trained on real electricity demand, `just real`. The data stays out of the repository.
 - `tools/compare.py`: a user's own model and rows, `just compare`. `tools/limits.py`: the differences that are allowed, one place for all tools.
 - `fixtures/`: models and the answers of XGBoost and LightGBM, made by `tools/fixtures.py`. Never edit them by hand.
 - `docs/`: for users. `docs/api.md` and `docs/errors.md` list every public function and error, so change them together with the code. `just docs` runs the examples and finds gaps. After a new example, tell `tools/docs.py`.
-- `examples/`: `tomorrow` (the demo), `why`, `speed`, and `answers`, which `sweep` and `fuzz` start.
+- `examples/`: `tomorrow` (the demo), `why`, `speed`, and `answers`, which `sweep`, `fuzz`, `compare` and `real` start, and `bands` for `real`.
 
 ## Rules
 

@@ -47,6 +47,10 @@ docs:
 sweep *args:
     python3 tools/sweep.py {{args}}
 
+# Models trained on real electricity demand, compared on a year they have not seen (needs git and Python with xgboost, lightgbm and pandas)
+real:
+    python3 tools/real.py
+
 # 20,000 damaged model files, none of which may trap: `just fuzz FILES SEED` (needs Python)
 fuzz *args:
     python3 tools/fuzz.py {{args}}

@@ -71,6 +71,8 @@ let band = forest.predict(row)?
 
 A `BandForest` has `predict`, `predict_f64`, `width`, `names` and `categories`. With three separate models, `predict` can fail with [`Crossed`](errors.md#crossed).
 
+`predict_sorted` and `predict_sorted_f64` put the three values in order instead. They never fail with `Crossed`. If one of the values is NaN, all three are. They are not in version 0.2.0.
+
 ## Reasons
 
 ```blood

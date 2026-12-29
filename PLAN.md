@@ -55,6 +55,12 @@ Tried and dropped: a step without branches for categories. It was slower than th
 
 Categories, documentation, and this decision: an XGBoost file with rounds after the best one is refused. `XGBRegressor.predict` leaves them out and `Booster.predict` does not, so either choice would be wrong for somebody.
 
+## M9. Real data (done, not released)
+
+`just real` trains models on real electricity demand and compares them on a year they have not seen. All were right.
+
+It changed one decision. Three separate models crossed in 8.5% of the rows of 2014 and in 44% of the rows with gaps, so `Crossed` is not rare. `predict` still fails, so that nobody misses it, and `predict_sorted` always gives a band. Sorting is not the default, because it made the middle forecast worse for rows with gaps.
+
 ## Later, maybe
 
 Older XGBoost versions, classes, `.ubj`, scikit-learn forests, a build for the browser.

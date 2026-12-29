@@ -16,6 +16,7 @@ test "a band from one XGBoost model is exactly XGBoost's, and never crosses" {
             let want = cases.want[i]
             assert got == Band { low: want[0], mid: want[1], high: want[2] }
             assert got.low <= got.mid && got.mid <= got.high
+            assert b.predict_sorted(row_of(cases.rows[i]))? == got
         }
     }
 }
@@ -39,6 +40,9 @@ test "a band from three models fails exactly where they cross" {
             }
             assert got == Band { low, mid, high }
             assert failed == !(low <= mid && mid <= high)
+            let sorted = b.predict_sorted(row_of(cases.rows[i]))?
+            assert sorted.low <= sorted.mid && sorted.mid <= sorted.high
+            if !failed { assert sorted == got }
             if failed { crossed += 1 }
         }
         assert crossed > 0 && crossed < cases.rows.len()
@@ -73,4 +77,25 @@ test "a band that crosses says what the models said" {
         Width { .. } => "width"
     }
     assert said == "11.0 8.0 11.0"
+}
+
+test "predict_sorted puts every order of three models right" {
+    for order in [[0u64, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let leaves = ["[5,10,10]", "[5,20,20]", "[5,30,30]"]
+        let b = band_of(
+            load_xgboost(with("[5,10,20]", leaves[order[0]]))?
+            load_xgboost(with("[5,10,20]", leaves[order[1]]))?
+            load_xgboost(with("[5,10,20]", leaves[order[2]]))?
+        )?
+        assert b.predict_sorted([0.0, 1.0])? == Band { low: 11.0, mid: 21.0, high: 31.0 }
+        assert b.predict_sorted_f64([0.0, 1.0])? == Band { low: 11.0, mid: 21.0, high: 31.0 }
+        assert (try b.predict_sorted([0.0])) is .Err(Width { want: 2, got: 1 })
+    }
+}
+
+test "a band with a NaN in it is not made up from the other two" {
+    for b in [Band { low: std.f64.NAN, mid: 1.0, high: 2.0 }, Band { low: 0.0, mid: std.f64.NAN, high: 2.0 }, Band { low: 0.0, mid: 1.0, high: std.f64.NAN }] {
+        let got = in_order(b)
+        assert std.f64.is_nan(got.low) && std.f64.is_nan(got.mid) && std.f64.is_nan(got.high)
+    }
 }

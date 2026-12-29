@@ -73,7 +73,7 @@ For a low, a middle and a high forecast, train one XGBoost model with three risi
 xgb.train({"objective": "reg:quantileerror", "quantile_alpha": [0.1, 0.5, 0.9]}, data, 100).save_model("band.json")
 ```
 
-Or train one model for each level, with either library, and put them together with `band_of`. Separate models can contradict each other; see [`Crossed`](errors.md#crossed).
+Or train one model for each level, with either library, and put them together with `band_of`. Separate models can contradict each other; see [`Crossed`](errors.md#crossed). A single XGBoost model does not have this problem.
 
 ## What cannot be loaded
 

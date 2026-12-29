@@ -23,7 +23,8 @@ pub struct BandForest {
 }
 
 /// Makes a band from three models, one for each quantile. They were trained on their own, so they can
-/// contradict each other: [[BandForest.predict]] fails with [[Crossed]] for such a row.
+/// contradict each other. For such a row [[BandForest.predict]] fails with [[Crossed]], and
+/// [[BandForest.predict_sorted]] puts the three values in order.
 pub fn band_of(move low: Forest, move mid: Forest, move high: Forest) -> BandForest fails { Mismatch } {
     if mid.width != low.width || high.width != low.width { fail Mismatch {} }
     if !same(low.names(), mid.names()) || !same(low.names(), high.names()) { fail Mismatch {} }
@@ -45,19 +46,28 @@ pub fn BandForest.names(b: BandForest) -> [str] { b.low.names.view_of() }
 /// As [[Forest.categories]].
 pub fn BandForest.categories(b: BandForest, column: u64) -> [str] from { b } { b.low.categories(column) }
 
-priv fn band<T: Cell>(b: BandForest, row: [T]) -> Band fails { Width, Crossed } {
-    let low = finish(b.low, sum_of(b.low, row)?)
-    let mid = finish(b.mid, sum_of(b.mid, row)?)
-    let high = finish(b.high, sum_of(b.high, row)?)
-    if b.sorted {
-        let first = std.f64.min(low, mid)
-        let second = std.f64.max(low, mid)
-        let third = std.f64.min(second, high)
-        return Band { low: std.f64.min(first, third), mid: std.f64.max(first, third), high: std.f64.max(second, high) }
+/// What the three models said, in their own order.
+priv fn said<T: Cell>(b: BandForest, row: [T]) -> Band fails { Width } {
+    Band { low: finish(b.low, sum_of(b.low, row)?), mid: finish(b.mid, sum_of(b.mid, row)?), high: finish(b.high, sum_of(b.high, row)?) }
+}
+
+priv fn in_order(b: Band) -> Band {
+    // `min` and `max` would drop a NaN and make a band from the other two.
+    if std.f64.is_nan(b.low) || std.f64.is_nan(b.mid) || std.f64.is_nan(b.high) {
+        return Band { low: std.f64.NAN, mid: std.f64.NAN, high: std.f64.NAN }
     }
+    let first = std.f64.min(b.low, b.mid)
+    let second = std.f64.max(b.low, b.mid)
+    let third = std.f64.min(second, b.high)
+    Band { low: std.f64.min(first, third), mid: std.f64.max(first, third), high: std.f64.max(second, b.high) }
+}
+
+priv fn band<T: Cell>(b: BandForest, row: [T]) -> Band fails { Width, Crossed } {
+    let got = said(b, row)?
+    if b.sorted { return in_order(got) }
     // Written this way round, NaN fails too.
-    if !(low <= mid && mid <= high) { fail Crossed { low, mid, high } }
-    Band { low, mid, high }
+    if !(got.low <= got.mid && got.mid <= got.high) { fail Crossed { low: got.low, mid: got.mid, high: got.high } }
+    got
 }
 
 /// The band for one row. `std.f32.NAN` stands for a missing value.
@@ -65,3 +75,13 @@ pub fn BandForest.predict(b: BandForest, row: [f32]) -> Band fails { Width, Cros
 
 /// As [[BandForest.predict]], for models that were trained on `f64`. See [[Forest.predict_f64]].
 pub fn BandForest.predict_f64(b: BandForest, row: [f64]) -> Band fails { Width, Crossed } { band(b, row)? }
+
+/// As [[BandForest.predict]], but where the models contradict each other it puts their three values in
+/// order instead of failing. If one of them is NaN, all three are.
+///
+/// You do not see that they disagreed. A large gap says that something is wrong with the models, so count
+/// how often [[BandForest.predict]] fails before you rely on this.
+pub fn BandForest.predict_sorted(b: BandForest, row: [f32]) -> Band fails { Width } { in_order(said(b, row)?) }
+
+/// As [[BandForest.predict_sorted]], for models that were trained on `f64`.
+pub fn BandForest.predict_sorted_f64(b: BandForest, row: [f64]) -> Band fails { Width } { in_order(said(b, row)?) }

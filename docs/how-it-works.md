@@ -42,9 +42,25 @@ The order of additions matters for the last bit, so the leaves are added in the 
 | `just fuzz` | Damages model files 20,000 times; none may trap or hang | Python |
 | `just docs` | Runs the examples in these pages, and looks for missing functions, missing errors and dead links | Python; more with `xgboost`, `lightgbm`, `pandas` |
 | `just compare` | Compares [your own model](guide.md#compare-your-own-model) on your own rows | Python, `pandas`, the library |
+| `just real` | Compares models trained on [real electricity demand](#on-real-data) | Python, `xgboost`, `lightgbm`, `pandas`, git |
 | `just versus` | Measures the speed against XGBoost | Python, `xgboost`, Clang |
 
 For regression, "compares" means equal to the last bit. The library that trained the model is the judge, so if it has a bug, the same bug is right here too.
+
+### On real data
+
+`just real` trains ten models on half-hourly electricity demand in five Australian states, with temperature and public holidays. The data is from the Australian Energy Market Operator, by way of [tsibbledata](https://github.com/tidyverts/tsibbledata). It is downloaded and not part of this repository. The models learn from 2010 to 2013. The comparison uses all of 2014, and the 2,155 rows of all years that have gaps.
+
+With XGBoost 3.5.0 and LightGBM 4.7.0 on Linux x86-64, no forecast was wrong. Regression, quantiles and `explain` (5,000 rows for each XGBoost model that has it) were equal to the last bit.
+
+Three LightGBM models, one for each quantile, often contradicted each other. This is what `predict_sorted` does to the quantile loss at each level, where less is better:
+
+| Rows | Cross | P10 | P50 | P90 |
+|---|---|---|---|---|
+| 2014 | 8.5% | -0.6% | -0.9% | -2.2% |
+| With gaps | 44.1% | 0.0% | +17.7% | -21.7% |
+
+So sorting can make the middle forecast worse where the models are far apart. This is one dataset and one way to train; yours will differ.
 
 ## Adding an objective or a format
 

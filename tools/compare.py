@@ -92,15 +92,29 @@ def rows_of(table, model):
     return out
 
 
-def ask_blood(path, rows):
+def differences(python, blood, objective):
+    """How far off each forecast is, as a part of it, and the rows that are further off than allowed."""
+    differs = blood != python
+    off = np.zeros(python.shape)
+    off[differs] = np.abs(blood - python)[differs] / np.maximum(np.abs(python), np.finfo(float).tiny)[differs]
+    # Written this way round, NaN counts as wrong.
+    return off, np.flatnonzero(~(off <= CLOSE.get(objective, 0.0)).reshape(len(python), -1).all(axis=1))
+
+
+def build(name, folder):
+    """An example as a program. One at a time: a second `blood build` would stop the first."""
+    subprocess.run(["blood", "build", "--release", f"transilvania_examples.{name}.main", "-o", folder / name],
+                   cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    return folder / name
+
+
+def ask_blood(answers, path, rows):
     with tempfile.TemporaryDirectory(prefix="transilvania-compare-") as tmp:
         tmp = pathlib.Path(tmp)
-        subprocess.run(["blood", "build", "--release", "transilvania_examples.answers.main", "-o", tmp / "answers"],
-                       cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         model = tmp / f"model{path.suffix}"
         shutil.copy(path, model)
         rows.astype("<f8").tofile(tmp / "model.rows")
-        said = subprocess.run([tmp / "answers", model], check=True, stdout=subprocess.PIPE, text=True).stdout
+        said = subprocess.run([answers, model], check=True, stdout=subprocess.PIPE, text=True).stdout
         what = said.strip().removeprefix(f"{model} ")
         if what != "answered":
             sys.exit(f"Blood: {what}\nWhat this means: docs/errors.md")
@@ -120,16 +134,13 @@ def main():
     model = XGBoost(path) if path.suffix == ".json" else LightGBM(path)
     rows = rows_of(table, model)
     # First Blood: if it refuses the model, that is the answer.
-    blood = ask_blood(path, rows)
+    with tempfile.TemporaryDirectory(prefix="transilvania-compare-") as tmp:
+        blood = ask_blood(build("answers", pathlib.Path(tmp)), path, rows)
     python = model.predict(rows)
     blood = blood[:python.size].reshape(python.shape)
 
-    differs = blood != python
-    off = np.zeros(python.shape)
-    off[differs] = np.abs(blood - python)[differs] / np.maximum(np.abs(python), np.finfo(float).tiny)[differs]
+    off, wrong = differences(python, blood, model.objective)
     limit = CLOSE.get(model.objective, 0.0)
-    # Written this way round, NaN counts as wrong.
-    wrong = np.flatnonzero(~(off <= limit).reshape(len(rows), -1).all(axis=1))
     for i in wrong[:SHOWN]:
         print(f"Line {i + 2} of the CSV file: Python {python[i]!s}, Blood {blood[i]!s}, row {rows[i].tolist()}")
     if len(wrong) > SHOWN:
@@ -143,4 +154,5 @@ def main():
     sys.exit(1 if len(wrong) else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

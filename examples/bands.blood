@@ -1,0 +1,47 @@
+/// Bands from three separate models, for `tools/real.py`.
+///
+/// Reads the models `low.txt`, `mid.txt` and `high.txt` and the rows `band.rows` from a folder, and writes
+/// `band.answers`: for each row 1 if `predict` refused it and 0 if not, its three values, and those of
+/// `predict_sorted`. All numbers are plain `f64`.
+namespace transilvania_examples.bands
+
+@derive(Eq, Show) priv struct Fault { msg: str }
+
+priv fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Fault } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Fault { msg: "$path: ${kind.message()}" } }
+}
+
+priv fn forest(path: str) -> transilvania.Forest needs { std.sys.Fs } fails { Fault } {
+    let raw = read(path)?
+    transilvania.load_lightgbm(raw) catch { why => fail Fault { msg: "$path: $why" } }
+}
+
+priv fn run(dir: str) needs { std.sys.Fs } fails { Fault } {
+    let (low, mid, high) = (forest("$dir/low.txt")?, forest("$dir/mid.txt")?, forest("$dir/high.txt")?)
+    let band = transilvania.band_of(move low, move mid, move high) catch { _ => fail Fault { msg: "the models have different columns" } }
+    let bits = read("$dir/band.rows")?
+    let rows: Vec<f64> = [std.f64.from_bits(std.bytes.load_u64_le(bits, i * 8)) for i in 0..bits.len() / 8]
+    let width = band.width()
+    let out = std.bytes.Bytes.new()
+    for i in 0..rows.len() / width {
+        let row = rows[i * width..(i + 1) * width]
+        let crossed: f64 = 0.0
+        let strict = band.predict_f64(row) catch {
+            transilvania.Crossed { low, mid, high } => { crossed = 1.0; transilvania.Band { low, mid, high } }
+            transilvania.Width { .. } => fail Fault { msg: "width" }
+        }
+        let sorted = band.predict_sorted_f64(row) catch { transilvania.Width { .. } => fail Fault { msg: "width" } }
+        let all: [f64; 7] = [crossed, strict.low, strict.mid, strict.high, sorted.low, sorted.mid, sorted.high]
+        for y in all { out.push_u64_le(y.to_bits()) }
+    }
+    std.sys.Fs.write("$dir/band.answers", std.bytes.Bytes.into_vec(move out)) catch {
+        std.sys.IoError { kind, .. } => fail Fault { msg: "band.answers: ${kind.message()}" }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if std.os.args().len() != 1 { std.sys.Stdio.eprintln("usage: bands FOLDER"); return 2 }
+        try { run(std.os.args()[0])?; 0 } catch { Fault { msg } => { std.sys.Stdio.eprintln("error: $msg"); 1 } }
+    }
+}

@@ -2,8 +2,10 @@
 
 ## Not released yet
 
+- `BandForest.predict_sorted` and `predict_sorted_f64` always give a band. Where three separate models contradict each other, they put the values in order, and `predict` still fails with `Crossed`.
+- `just real` trains models on real electricity demand and compares them.
 - `just compare MODEL ROWS.csv` compares your own model in Python and in Blood.
-- `just docs` runs the examples in the documentation, also in CI. The library is unchanged.
+- `just docs` runs the examples in the documentation, also in CI.
 
 ## 0.2.0 (2026-12-28)
 

@@ -47,7 +47,7 @@ let band = transilvania.load_xgboost_band(raw)?.predict(row)?
 There are two ways to get one:
 
 - **One XGBoost model** with `reg:quantileerror` and three rising values for `quantile_alpha`, such as `[0.1, 0.5, 0.9]`. XGBoost 3.5 sorts the three answers for a row, and so does this. Such a band never crosses.
-- **Three models**, one for each quantile, from either library: `transilvania.band_of(low, mid, high)`. They were trained on their own and can contradict each other. For such a row `predict` fails with `Crossed`, which holds the three values.
+- **Three models**, one for each quantile, from either library: `transilvania.band_of(low, mid, high)`. They were trained on their own and can contradict each other. For such a row `predict` fails with [`Crossed`](docs/errors.md#crossed), which holds the three values, and `predict_sorted` puts them in order (not in version 0.2.0).
 
 ### Why this number?
 
@@ -83,7 +83,7 @@ Splits on categories are tested for both libraries, and are just as exact.
 
 `just sweep` looks further: it trains 2,000 small random models, asks both libraries, and compares every answer, those of `explain` and of the bands included. `just fuzz` damages the model files in `fixtures/` 20,000 times and checks that none of them traps. Both take a number and a seed, such as `just sweep 500 7`.
 
-`just compare MODEL ROWS.csv` does the same for [your own model](docs/guide.md#compare-your-own-model).
+`just compare MODEL ROWS.csv` does the same for [your own model](docs/guide.md#compare-your-own-model), and `just real` for models trained on [real electricity demand](docs/how-it-works.md#on-real-data).
 
 ## How fast is it?
 
