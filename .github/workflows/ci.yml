@@ -23,3 +23,4 @@ jobs:
       - run: blood run transilvania_examples.tomorrow.main
       - run: blood run transilvania_examples.why.main
       - run: python3 tools/fuzz.py
+      - run: python3 tools/docs.py

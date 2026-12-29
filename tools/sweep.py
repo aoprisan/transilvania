@@ -19,14 +19,10 @@ import lightgbm as lgb
 import numpy as np
 import xgboost as xgb
 
+from limits import CLOSE
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROWS = 300
-# The largest difference allowed, as a part of the value. Everything else must be equal to the last bit.
-# These are the limits in the README. Do not loosen them to get a pass.
-CLOSE = {
-    "binary:logistic": 1e-6, "reg:logistic": 1e-6, "count:poisson": 1e-6, "reg:gamma": 1e-6, "reg:tweedie": 1e-6,
-    "binary": 4e-15, "cross_entropy": 4e-15, "poisson": 1e-15, "gamma": 1e-15, "tweedie": 1e-15,
-}
 XGB = ["reg:squarederror", "reg:absoluteerror", "reg:quantileerror", "band",
        "binary:logistic", "reg:logistic", "count:poisson", "reg:gamma", "reg:tweedie"]
 LGB = ["regression", "regression_l1", "huber", "fair", "quantile", "mape",

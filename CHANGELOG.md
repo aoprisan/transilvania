@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- `just compare MODEL ROWS.csv` compares your own model in Python and in Blood.
+- `just docs` runs the examples in the documentation, also in CI. The library is unchanged.
+
 ## 0.2.0 (2026-12-28)
 
 - Splits on categories, for XGBoost and LightGBM. Before, such models were refused.

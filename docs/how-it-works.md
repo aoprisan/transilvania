@@ -40,6 +40,8 @@ The order of additions matters for the last bit, so the leaves are added in the 
 | `just ci` | Compares with answers that XGBoost and LightGBM gave (`fixtures/`), and refuses damaged files | Blood |
 | `just sweep` | Trains 2,000 random models and compares every answer with the library | Python, `xgboost`, `lightgbm` |
 | `just fuzz` | Damages model files 20,000 times; none may trap or hang | Python |
+| `just docs` | Runs the examples in these pages, and looks for missing functions, missing errors and dead links | Python; more with `xgboost`, `lightgbm`, `pandas` |
+| `just compare` | Compares [your own model](guide.md#compare-your-own-model) on your own rows | Python, `pandas`, the library |
 | `just versus` | Measures the speed against XGBoost | Python, `xgboost`, Clang |
 
 For regression, "compares" means equal to the last bit. The library that trained the model is the judge, so if it has a bug, the same bug is right here too.

@@ -79,9 +79,27 @@ It prints the same two numbers as Python. Python may round them for the screen; 
 
 ## Before you rely on it
 
-- **Compare your own model.** Take a few hundred real rows, ask Python and Blood, and compare. The tests here use made-up data.
+- **[Compare your own model.](#compare-your-own-model)** The tests here use made-up data.
 - **Mind the order of the columns.** A row is a plain list, and nothing notices if two columns are swapped. `forest.names()` gives the order.
 - **Load once.** Loading reads and checks the whole file. Afterwards the forest does not change, and a forecast needs no files, clock or network.
 - **Decide what happens without a forecast.** A model that is not understood is [refused](errors.md), and that can happen when someone trains a new one.
+
+## Compare your own model
+
+A tool in the repository asks Python and Blood for the same forecasts and shows every row where they differ. Nothing leaves your machine. It needs [just](https://github.com/casey/just), and Python with `pandas` and `xgboost` or `lightgbm`.
+
+```text
+git clone https://github.com/aoprisan/transilvania
+cd transilvania
+just compare /path/to/load.json /path/to/rows.csv
+```
+
+The CSV file has the names of the columns in its first line, and a few hundred real rows. Columns are found by name, so more columns do no harm. An empty cell is a missing value. If all is well, the last line looks like this:
+
+```text
+reg:squarederror, 250 rows: none wrong, largest difference 0.0e+00, allowed 0e+00
+```
+
+For LightGBM it also says if you need `predict_f64`.
 
 Next: [every function](api.md).

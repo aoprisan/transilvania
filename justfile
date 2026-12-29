@@ -35,6 +35,14 @@ speed:
 versus:
     python3 tools/versus.py
 
+# Your own model and rows, in Python and in Blood: `just compare MODEL ROWS.csv` (needs Python with pandas and xgboost or lightgbm)
+compare model rows:
+    python3 tools/compare.py {{quote(model)}} {{quote(rows)}}
+
+# Run the examples in docs/ (needs Python, and uses xgboost, lightgbm and pandas if they are there)
+docs:
+    python3 tools/docs.py
+
 # 2,000 random models against XGBoost and LightGBM: `just sweep MODELS SEED` (needs Python with xgboost, lightgbm and numpy)
 sweep *args:
     python3 tools/sweep.py {{args}}
