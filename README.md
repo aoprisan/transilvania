@@ -11,7 +11,7 @@ The name: *trans silvam*, Latin for "beyond the forest".
 It needs Blood 0.0.28. In your project:
 
 ```sh
-blood pkg add github:aoprisan/transilvania@v0.3.2
+blood pkg add github:aoprisan/transilvania@v0.3.3
 ```
 
 In Python, once:

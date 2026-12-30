@@ -35,7 +35,7 @@ The name must end in `.json`, or XGBoost writes its binary format. [Training](tr
 blood new forecast
 cd forecast
 blood toolchain use 0.0.28
-blood pkg add github:aoprisan/transilvania@v0.3.2
+blood pkg add github:aoprisan/transilvania@v0.3.3
 cp ../load.json .
 ```
 
