@@ -4,8 +4,8 @@ Runs decision-tree models that were trained elsewhere. Pure Blood, `caps: []`.
 
 ## Toolchain
 
-- Blood is pinned to 0.0.27 in `workspace.blood`. Do not bump it as a side effect of other work.
-- Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.27/share/skill/std.sig`.
+- Blood is pinned to 0.0.28 in `workspace.blood`. Do not bump it as a side effect of other work.
+- Blood is newer than your training data. Never guess syntax or APIs: use `blood guide TOPIC`, and grep `~/.blood/toolchains/v0.0.28/share/skill/std.sig`.
 - Run `just ci` after every edit. After a change to loading or to the walk, also `just sweep` and `just fuzz`. No FFI and no `unsafe`.
 
 ## Files
