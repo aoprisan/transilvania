@@ -8,7 +8,7 @@ The name: *trans silvam*, Latin for "beyond the forest".
 
 ## Use it
 
-It needs Blood 0.0.26. In your project:
+It needs Blood 0.0.27. In your project:
 
 ```sh
 blood pkg add github:aoprisan/transilvania@v0.3.1
