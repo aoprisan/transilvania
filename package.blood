@@ -1,6 +1,6 @@
 Package {
     name: "transilvania"
-    version: "0.3.1"
+    version: "0.3.2"
     caps: []
     test_caps: [.Fs]
     test_deps: [Dep { name: "verify", source: .Blood }]
