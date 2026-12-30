@@ -1,6 +1,6 @@
 # Guide: from Python to a forecast in Blood
 
-This trains a small model in Python, loads it in Blood, and checks that both give the same forecast. You need Blood 0.0.26, and Python with `xgboost` and `numpy`.
+This trains a small model in Python, loads it in Blood, and checks that both give the same forecast. You need Blood 0.0.27, and Python with `xgboost` and `numpy`.
 
 ## 1. Train and save
 
@@ -34,7 +34,7 @@ The name must end in `.json`, or XGBoost writes its binary format. [Training](tr
 ```sh
 blood new forecast
 cd forecast
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:aoprisan/transilvania@v0.3.1
 cp ../load.json .
 ```

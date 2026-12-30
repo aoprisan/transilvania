@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- For Blood 0.0.27. The library is the same.
+
 ## 0.3.1 (2026-12-29)
 
 - For Blood 0.0.26. The library is the same.
