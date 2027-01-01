@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 (2027-01-01)
+
+For Blood 0.0.30. The library is the same as in 0.3.3.
+
 ## 0.3.3 (2026-12-30)
 
 - For Blood 0.0.28. The library is the same.
